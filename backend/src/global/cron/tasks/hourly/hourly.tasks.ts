@@ -3,14 +3,13 @@ import { Reservation } from "../../../db/model";
 import Dayjs from "../../../lib/dayjs";
 
 export const checkExpiredReservationsTask = async (): Promise<void> => {
-  const now = Dayjs();
-  const todayStr = now.format("YYYY-MM-DD");
+  const now = Dayjs.utc();
 
   const reservations = await Reservation.findAll({
     where: {
       reservation_status: 1,
       reservation_datetime: {
-        [Op.between]: [`${Dayjs().subtract(600, "day").format("YYYY-MM-DD")} 00:00:00`, `${todayStr} 23:59:59`],
+        [Op.between]: [now.subtract(600, "day").toDate(), now.toDate()],
       },
     },
   });
@@ -25,7 +24,10 @@ export const checkExpiredReservationsTask = async (): Promise<void> => {
     const occupied_slots =
       reservation.getDataValue("reservation_occupied_slots") || 0;
 
-    const expirationDate = Dayjs(datetime).add(occupied_slots * 5, "minute");
+    const expirationDate = Dayjs.utc(datetime).add(
+      occupied_slots * 5,
+      "minute",
+    );
 
     if (expirationDate.isBefore(now)) {
       try {

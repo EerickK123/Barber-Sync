@@ -1,12 +1,12 @@
-import React from "react";
-import { LoginScreen } from "@/features/auth/login/screen/login.screen";
-import { AuthLayout } from "@/global/layouts/auth/auth.layout";
+import LoginScreen from "@/features/auth/login/screen/login.screen";
+import { BaseLayout } from "@/global/layout/base.layout";
 
 const LoginRoute = () => {
   return (
-    <AuthLayout>
+
+    <BaseLayout padding="none" scrollable={true} keyboard={true}  keyboardBehavior={"padding"}> 
       <LoginScreen />
-    </AuthLayout>
+    </BaseLayout>
   );
 };
 

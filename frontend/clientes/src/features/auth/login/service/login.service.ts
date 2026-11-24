@@ -13,7 +13,7 @@ export const loginRequest = async ({ email, password }: LoginRequestDTO) => {
     return response.data.result;
   } catch (error) {
     if (error instanceof AxiosError) {
-      throw new Error(error.response?.data?.message || `${publicApi.defaults.baseURL}`);
+    throw new Error(error.response?.data?.message || `ERROR.CONNECTION.REFUSED`);
     }
     throw error;
   }

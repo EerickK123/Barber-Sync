@@ -15,6 +15,13 @@ import {
 
 const SLOT_INTERVAL_MINUTES = 5;
 
+const APP_TIMEZONE = "America/Bogota";
+const DATETIME_FORMAT = "YYYY-MM-DD HH:mm";
+const parseLocalDatetime = (value: string) =>
+  Dayjs.utc(value, DATETIME_FORMAT, true).isValid()
+    ? Dayjs.tz(value, DATETIME_FORMAT, APP_TIMEZONE)
+    : Dayjs(NaN);
+
 // ── ORQUESTADOR PRINCIPAL ─────────────────────────────────────────────────────
 
 export const updateReservationService = async (
@@ -76,7 +83,7 @@ const resolveUpdateTargets = (
   // 💡 PUNTO CRÍTICO: Normalizamos el origen de la fecha a un objeto Dayjs local de Bogotá
   if (updates.reservation_datetime) {
     // Si viene del cliente, viene en hora local ("YYYY-MM-DD HH:mm")
-    dateObj = Dayjs.tz(updates.reservation_datetime, "YYYY-MM-DD HH:mm");
+    dateObj = parseLocalDatetime(updates.reservation_datetime);
     validateIncomingDate(dateObj);
   } else {
     // Si no se altera, viene de la BD como un string puro en UTC (gracias a dateStrings: true)
@@ -152,10 +159,10 @@ const processRescheduling = async (
 
   const totalJourneySlots = calculateJourneySlots(openTime, closeTime);
   const occupiedSlots = calculateServiceSlots(serviceDuration);
-  
+
   // Corregido: Forzamos el parseo seguro en la zona horaria local
   const startSlot = calculateStartSlot(
-    Dayjs.tz(datetime_str, "YYYY-MM-DD HH:mm"),
+    parseLocalDatetime(datetime_str),
     openTime,
   );
   const endSlot = startSlot + occupiedSlots;
@@ -173,7 +180,7 @@ const processRescheduling = async (
 
   return {
     // 💡 CORREGIDO: Convertimos la fecha local calculada de Bogotá a un formato UTC limpio para la BD
-    reservation_datetime: Dayjs.tz(datetime_str, "YYYY-MM-DD HH:mm").utc().format("YYYY-MM-DD HH:mm:ss"),
+    reservation_datetime: parseLocalDatetime(datetime_str).toISOString(),
     reservation_barbershop: barbershop_id,
     reservation_service: service_id,
     reservation_employee: employeeId,
@@ -204,11 +211,11 @@ const executeUpdateTransaction = async (
 const validateIncomingDate = (reservationDate: any): void => {
   if (!reservationDate.isValid())
     throwErrorHelper("ERROR.RESERVATION.INVALID_DATE", 400);
-  
+
   // Corregido: Compara contra el 'ahora' real en Bogotá
   if (reservationDate.isBefore(Dayjs.tz()))
     throwErrorHelper("ERROR.RESERVATION.INVALID_PAST_DATE", 400);
-    
+
   if (reservationDate.minute() % SLOT_INTERVAL_MINUTES !== 0)
     throwErrorHelper("ERROR.RESERVATION.INVALID_SLOT_INTERVAL", 400);
 };
@@ -228,11 +235,11 @@ const validateDatabaseEntities = ({
 // ── CÁLCULOS DE SLOTS ─────────────────────────────────────────────────────────
 
 const calculateJourneySlots = (openTime: string, closeTime: string): number => {
-  const open = Dayjs.tz(openTime.substring(0, 5), "HH:mm");
-  const close = Dayjs.tz(closeTime.substring(0, 5), "HH:mm");
+  const open = Dayjs.utc(openTime.substring(0, 5), "HH:mm");
+  const close = Dayjs.utc(closeTime.substring(0, 5), "HH:mm");
   return close.diff(open, "minute") / SLOT_INTERVAL_MINUTES;
 };
-
+  
 const calculateServiceSlots = (duration: string): number => {
   const [hours, minutes] = duration.split(":").map(Number);
   const totalMinutes = hours * 60 + minutes;
@@ -248,7 +255,9 @@ const calculateStartSlot = (reservationDate: any, openTime: string): number => {
     .substring(0, 5)
     .split(":")
     .map(Number);
-  return (reservationMinutes - (openHour * 60 + openMinute)) / SLOT_INTERVAL_MINUTES;
+  return (
+    (reservationMinutes - (openHour * 60 + openMinute)) / SLOT_INTERVAL_MINUTES
+  );
 };
 
 const validateSlotsLimits = (

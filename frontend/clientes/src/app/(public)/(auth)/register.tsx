@@ -1,11 +1,15 @@
-import { AuthLayout } from '@/global/layouts/auth/auth.layout';
-import { RegisterScreen } from '@/features/auth/register/screen/register.screen';
-
+import { RegisterScreen } from "@/features/auth/register/screen/register.screen";
+import { BaseLayout } from "@/global/layout/base.layout";
 const RegisterRoute = () => {
   return (
-    <AuthLayout>
+    <BaseLayout
+      padding="none"
+      scrollable={true}
+      keyboard={true}
+      keyboardBehavior={"height"}
+    >
       <RegisterScreen />
-    </AuthLayout>
+    </BaseLayout>
   );
 };
 

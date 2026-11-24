@@ -8,6 +8,9 @@ import {
 } from "../model/create_reservation.model";
 import { ICreateReservationData } from "../types/create_reservation.types";
 
+const APP_TIMEZONE = "America/Bogota";
+const DATETIME_FORMAT = "YYYY-MM-DD HH:mm";
+
 export const createReservationService = async (
   data: ICreateReservationData,
   clientUuid: string,
@@ -21,7 +24,7 @@ export const createReservationService = async (
     data.reservation_employee,
     data.reservation_service,
     dayOfWeek,
-    date, 
+    date,
   );
 
   const {
@@ -80,14 +83,24 @@ export const createReservationService = async (
   return await createReservationTransaction({
     clientUuid,
     employeeId,
-    reservationData: data,
+    reservationData: {
+      ...data,
+      // ISO con "Z" (instante UTC real). Sequelize lo guarda igual sin importar
+      // la zona horaria del servidor; un string sin zona se corre según el proceso Node.
+      reservation_datetime: reservationDate.toISOString(),
+    },
     startSlot: reservationMetrics.startSlot,
     occupiedSlots: reservationMetrics.occupiedSlots,
   });
 };
 
+// El cliente envía la hora de pared de Bogotá ("YYYY-MM-DD HH:mm").
+// 1) Parseo estricto: rechaza fechas imposibles (2026-02-31, 25:61) en vez de "corregirlas".
+// 2) Conversión a Bogotá con 3 argumentos: con 2 argumentos dayjs 1.11 toma el formato como zona y lanza error.
 const parseReservationDate = (reservation_datetime: string) =>
-  Dayjs.tz(reservation_datetime, "YYYY-MM-DD HH:mm");
+  Dayjs.utc(reservation_datetime, DATETIME_FORMAT, true).isValid()
+    ? Dayjs.tz(reservation_datetime, DATETIME_FORMAT, APP_TIMEZONE)
+    : Dayjs(NaN);
 
 const getReservationWindow = (reservationDate: ReturnType<typeof Dayjs>) => ({
   date: reservationDate.format("YYYY-MM-DD"),
@@ -100,13 +113,11 @@ const validateReservationInput = (
   if (!reservationDate.isValid()) {
     throwErrorHelper("ERROR.RESERVATION.INVALID_DATE", 400);
   }
-
-  const now = Dayjs().tz();
-
+  // isBefore compara instantes, así que la zona de "now" no afecta el resultado.
+  const now = Dayjs.utc();
   if (reservationDate.isBefore(now)) {
     throwErrorHelper("ERROR.RESERVATION.INVALID_PAST_DATE", 400);
   }
-
   if (
     reservationDate.minute() % 5 !== 0 ||
     reservationDate.second() !== 0 ||
@@ -193,8 +204,8 @@ const buildReservationMetrics = (
 };
 
 const calculateJourneySlots = (openTime: string, closeTime: string): number => {
-  const open = Dayjs.tz(openTime.substring(0, 5), "HH:mm");
-  const close = Dayjs.tz(closeTime.substring(0, 5), "HH:mm");
+  const open = Dayjs.utc(openTime.substring(0, 5), "HH:mm");
+  const close = Dayjs.utc(closeTime.substring(0, 5), "HH:mm");
   return close.diff(open, "minute") / 5;
 };
 
@@ -207,7 +218,11 @@ const calculateServiceSlots = (duration: string): number => {
   return totalMinutes / 5;
 };
 
-const calculateStartSlot = (reservationDate: any, openTime: string): number => {
+// Usa la hora de pared de Bogotá (hour/minute del objeto con zona), igual que el horario de apertura.
+const calculateStartSlot = (
+  reservationDate: ReturnType<typeof Dayjs>,
+  openTime: string,
+): number => {
   const reservationMinutes =
     reservationDate.hour() * 60 + reservationDate.minute();
   const [openHour, openMinute] = openTime
