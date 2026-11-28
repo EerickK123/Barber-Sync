@@ -3,11 +3,11 @@ import clientsPrivateRoutes from "./(clients)/clients.private.features.routes";
 import employeePrivateRoutes from "./(employees)/employees.private.routes";
 import {
   appOriginMiddleware,
-  authMiddleware,
   roleRequiredMiddleware,
 } from "../global/middlewares";
 import { AppOrigin, UserRole } from "../global/types/global-types";
 import registerPushTokenroute from "./(global)/register_push_token/register_push_token.route";
+import businessPrivateRoutes from "./(business)/business.private.routes";
 const router = Router();
 
 router.use(
@@ -22,6 +22,13 @@ router.use(
   appOriginMiddleware(AppOrigin.BUSINESS),
   roleRequiredMiddleware(UserRole.Employee),
   employeePrivateRoutes,
+);
+
+router.use(
+  "/business",
+  appOriginMiddleware(AppOrigin.BUSINESS),
+  roleRequiredMiddleware(UserRole.BusinessAdmin),
+  businessPrivateRoutes,
 );
 
 router.use(

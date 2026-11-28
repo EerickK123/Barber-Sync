@@ -12,7 +12,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.upload = void 0;
+exports.upload = exports.isAllowedImageFile = exports.MAX_IMAGE_FILE_SIZE = void 0;
 const multer_1 = __importDefault(require("multer"));
 const cloudinary_1 = require("cloudinary");
 const multer_storage_cloudinary_1 = require("multer-storage-cloudinary");
@@ -24,9 +24,17 @@ cloudinary_1.v2.config({
     api_key: process.env.API_KEY,
     api_secret: process.env.API_SECRET,
 });
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
-const ALLOWED_EXTENSIONS = /jpeg|jpg|png|webp/;
-const ALLOWED_MIME_TYPES = /image\/jpeg|image\/jpg|image\/png|image\/webp/;
+exports.MAX_IMAGE_FILE_SIZE = 5 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = new Set([".jpeg", ".jpg", ".png", ".webp"]);
+const ALLOWED_MIME_TYPES = new Set([
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+]);
+const isAllowedImageFile = (originalName, mimeType) => ALLOWED_EXTENSIONS.has(path_1.default.extname(originalName).toLowerCase()) &&
+    ALLOWED_MIME_TYPES.has(mimeType.toLowerCase());
+exports.isAllowedImageFile = isAllowedImageFile;
 const storage = new multer_storage_cloudinary_1.CloudinaryStorage({
     cloudinary: cloudinary_1.v2,
     params: (_req, file) => __awaiter(void 0, void 0, void 0, function* () {
@@ -42,6 +50,24 @@ const storage = new multer_storage_cloudinary_1.CloudinaryStorage({
                     height: 400,
                     crop: "fill",
                     gravity: "face",
+                });
+                break;
+            case "barbershop_profile":
+                folderName = "barbernow/barbershops/profiles";
+                transformRules.push({
+                    width: 600,
+                    height: 600,
+                    crop: "fill",
+                    gravity: "auto",
+                });
+                break;
+            case "barbershop_cover":
+                folderName = "barbernow/barbershops/covers";
+                transformRules.push({
+                    width: 1600,
+                    height: 600,
+                    crop: "fill",
+                    gravity: "auto",
                 });
                 break;
             // cambiar a medida del desarrollo
@@ -65,9 +91,7 @@ const storage = new multer_storage_cloudinary_1.CloudinaryStorage({
 // MULTER UPLOAD CONFIGURATION
 // ============================================================
 const fileFilter = (_req, file, cb) => {
-    const extname = ALLOWED_EXTENSIONS.test(path_1.default.extname(file.originalname).toLowerCase());
-    const mimetype = ALLOWED_MIME_TYPES.test(file.mimetype);
-    if (!extname || !mimetype) {
+    if (!(0, exports.isAllowedImageFile)(file.originalname, file.mimetype)) {
         const error = new Error("ERROR.MULTER.INVALID_FILE_TYPE");
         error.name = "MulterError";
         error.status = 400;
@@ -77,6 +101,6 @@ const fileFilter = (_req, file, cb) => {
 };
 exports.upload = (0, multer_1.default)({
     storage,
-    limits: { fileSize: MAX_FILE_SIZE },
+    limits: { fileSize: exports.MAX_IMAGE_FILE_SIZE },
     fileFilter,
 });

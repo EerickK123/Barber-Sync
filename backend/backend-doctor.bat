@@ -22,6 +22,9 @@ $TestImages = @()
 $ClientAvatarUrl = $null
 $OldAvatarUrl = $null
 $SecondAvatarUrl = $null
+$BarbershopProfileUrl = $null
+$BarbershopCoverUrl = $null
+$BarbershopId = $null
 $CloudinaryAssetIds = New-Object System.Collections.Generic.List[string]
 $ClientToken = $null
 $EmployeeToken = $null
@@ -172,7 +175,8 @@ function Send-Multipart {
         [hashtable]$Headers,
         [hashtable]$Fields,
         [string]$FilePath,
-        [string]$FieldName = "user_avatar"
+        [string]$FieldName = "user_avatar",
+        [hashtable]$AdditionalFiles
     )
     $client = New-Object Net.Http.HttpClient
     $client.Timeout = [TimeSpan]::FromSeconds(30)
@@ -187,11 +191,12 @@ function Send-Multipart {
         $multipart.Add($stringContent, [string]$field)
     }
     if ($FilePath -and (Test-Path $FilePath)) {
-        $bytes = [IO.File]::ReadAllBytes($FilePath)
-        $fileContent = New-Object Net.Http.ByteArrayContent(,$bytes)
-        $fileContent.Headers.ContentType =
-            [Net.Http.Headers.MediaTypeHeaderValue]::Parse("image/png")
-        $multipart.Add($fileContent, $FieldName, [IO.Path]::GetFileName($FilePath))
+        Add-MultipartFile $multipart $FieldName $FilePath
+    }
+    if ($AdditionalFiles) {
+        foreach ($additionalField in $AdditionalFiles.Keys) {
+            Add-MultipartFile $multipart ([string]$additionalField) ([string]$AdditionalFiles[$additionalField])
+        }
     }
     $request.Content = $multipart
 
@@ -212,6 +217,28 @@ function Send-Multipart {
         $multipart.Dispose()
         $client.Dispose()
     }
+}
+
+function Add-MultipartFile {
+    param(
+        [Net.Http.MultipartFormDataContent]$Multipart,
+        [string]$FieldName,
+        [string]$Path
+    )
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $fileContent = New-Object Net.Http.ByteArrayContent(,$bytes)
+    $extension = [IO.Path]::GetExtension($Path).ToLowerInvariant()
+    $mimeType = switch ($extension) {
+        ".jpg" { "image/jpeg" }
+        ".jpeg" { "image/jpeg" }
+        ".png" { "image/png" }
+        ".webp" { "image/webp" }
+        ".txt" { "text/plain" }
+        default { "application/octet-stream" }
+    }
+    $fileContent.Headers.ContentType =
+        [Net.Http.Headers.MediaTypeHeaderValue]::Parse($mimeType)
+    $Multipart.Add($fileContent, $FieldName, [IO.Path]::GetFileName($Path))
 }
 
 function New-TestImage {
@@ -293,7 +320,8 @@ function Invoke-BackendTest {
         [int[]]$ExpectedStatus,
         [string]$ExpectedMessage,
         [hashtable]$Headers,
-        [object]$ResponseOverride
+        [object]$ResponseOverride,
+        [hashtable]$MultipartFiles
     )
 
     Write-Host ""
@@ -309,6 +337,14 @@ function Invoke-BackendTest {
     }
     Write-Host "DATOS ENVIADOS:" -ForegroundColor DarkCyan
     Write-Host $sentText
+    if ($MultipartFiles) {
+        Write-Host "ARCHIVOS MULTIPART:" -ForegroundColor DarkCyan
+        foreach ($fieldName in $MultipartFiles.Keys) {
+            $filePath = [string]$MultipartFiles[$fieldName]
+            $fileSize = if (Test-Path $filePath) { (Get-Item $filePath).Length } else { 0 }
+            Write-Host ("  {0}: {1} ({2} bytes)" -f $fieldName, [IO.Path]::GetFileName($filePath), $fileSize)
+        }
+    }
     Write-Host ("ESPERA: HTTP {0}" -f ($ExpectedStatus -join " o ")) -ForegroundColor Yellow
     if ($ExpectedMessage) { Write-Host "MENSAJE ESPERADO: $ExpectedMessage" -ForegroundColor Yellow }
 
@@ -318,6 +354,14 @@ function Invoke-BackendTest {
 
     if ($null -ne $ResponseOverride) {
         $response = $ResponseOverride
+    } elseif ($MultipartFiles) {
+        $response = Send-Multipart `
+            -Method $Method `
+            -Uri $Uri `
+            -Headers $Headers `
+            -Fields $Sent `
+            -FilePath $null `
+            -AdditionalFiles $MultipartFiles
     } else {
         $jsonBody = $null
         if ($null -ne $Sent -and $Sent -isnot [string]) {
@@ -382,12 +426,113 @@ const mysql = require("mysql2/promise");
     }
     const emailPlaceholders = targetEmails.map(() => "?").join(",");
     const [users] = await connection.query(
-      "SELECT uuid FROM users WHERE user_email IN (" + emailPlaceholders + ")",
+      "SELECT uuid, user_avatar FROM users WHERE user_email IN (" + emailPlaceholders + ") " +
+        "OR user_email REGEXP '^doctor_(client|employee|business)_[0-9]{14}@example\\\\.test$'",
       targetEmails
     );
     const uuids = users.map((row) => row.uuid);
     if (uuids.length) {
       const inClause = uuids.map(() => "?").join(",");
+      const staleAssetUrls = users.map((row) => row.user_avatar).filter(Boolean);
+      const [admins] = await connection.query(
+        "SELECT admin_id FROM admins WHERE admin_user IN (" + inClause + ")",
+        uuids
+      );
+      const adminIds = admins.map((row) => row.admin_id);
+      if (adminIds.length) {
+        const adminClause = adminIds.map(() => "?").join(",");
+        const [shops] = await connection.query(
+          "SELECT barbershop_id, barbershop_profile_url, barbershop_cover_url " +
+            "FROM barbershops WHERE barbershop_admin IN (" + adminClause + ")",
+          adminIds
+        );
+        const shopIds = shops.map((row) => row.barbershop_id);
+        staleAssetUrls.push(
+          ...shops.flatMap((row) => [
+            row.barbershop_profile_url,
+            row.barbershop_cover_url,
+          ]).filter(Boolean)
+        );
+
+        const cloudinary = require("cloudinary").v2;
+        const stalePublicIds = [...new Set(staleAssetUrls.map((url) => {
+          const marker = "barbernow/";
+          const markerIndex = url.indexOf(marker);
+          if (markerIndex < 0) return null;
+          const path = url.slice(markerIndex).split("?")[0];
+          return path.replace(/\.[^./]+$/, "");
+        }).filter(Boolean))];
+        if (stalePublicIds.length) {
+          if (!process.env.CLOUD_NAME || !process.env.API_KEY || !process.env.API_SECRET) {
+            throw new Error("Faltan credenciales Cloudinary para limpiar imagenes de datos de prueba anteriores.");
+          }
+          cloudinary.config({
+            cloud_name: process.env.CLOUD_NAME,
+            api_key: process.env.API_KEY,
+            api_secret: process.env.API_SECRET,
+          });
+          for (const publicId of stalePublicIds) {
+            let removed = false;
+            let lastError;
+            for (let attempt = 1; attempt <= 3 && !removed; attempt++) {
+              try {
+                const result = await cloudinary.uploader.destroy(publicId, {
+                  resource_type: "image",
+                  invalidate: true,
+                });
+                if (result.result === "ok" || result.result === "not found") {
+                  console.log("STALE_CLOUDINARY_CLEAN " + publicId + " " + result.result);
+                  removed = true;
+                } else {
+                  throw new Error("Cloudinary returned " + JSON.stringify(result));
+                }
+              } catch (error) {
+                lastError = error;
+                if (attempt < 3) await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+              }
+            }
+            if (!removed) {
+              throw new Error("No se pudo limpiar el asset anterior " + publicId + ": " +
+                (lastError ? lastError.message : "unknown error"));
+            }
+          }
+        }
+
+        if (shopIds.length) {
+          const shopClause = shopIds.map(() => "?").join(",");
+          const childDeletes = [
+            ["reservations", "reservation_barbershop"],
+            ["barbershop_gallery", "gallery_barbershop"],
+            ["barbershops_by_client", "bxc_barbershop"],
+            ["schedule", "schedule_barbershop"],
+            ["log", "log_barbershop"],
+          ];
+          for (const [table, column] of childDeletes) {
+            await connection.query(
+              "DELETE FROM `" + table + "` WHERE `" + column + "` IN (" + shopClause + ")",
+              shopIds
+            ).catch(() => undefined);
+          }
+          await connection.query(
+            "DELETE FROM services_by_employees WHERE " +
+              "sxe_employee IN (SELECT employee_id FROM employees WHERE employee_barbershop IN (" + shopClause + ")) OR " +
+              "sxe_service IN (SELECT sxb_id FROM services_by_barbershop WHERE sxb_barbershop IN (" + shopClause + "))",
+            [...shopIds, ...shopIds]
+          ).catch(() => undefined);
+          await connection.query(
+            "DELETE FROM employees WHERE employee_barbershop IN (" + shopClause + ")",
+            shopIds
+          ).catch(() => undefined);
+          await connection.query(
+            "DELETE FROM services_by_barbershop WHERE sxb_barbershop IN (" + shopClause + ")",
+            shopIds
+          ).catch(() => undefined);
+          await connection.query(
+            "DELETE FROM barbershops WHERE barbershop_id IN (" + shopClause + ")",
+            shopIds
+          );
+        }
+      }
       const tables = [
         ["reservations", "reservation_client"],
         ["barbershops_by_client", "bxc_client"],
@@ -425,8 +570,12 @@ const mysql = require("mysql2/promise");
     $env:DOCTOR_TEST_EMAILS = ConvertTo-Json -InputObject @($ClientEmail, $EmployeeEmail, $BusinessEmail) -Compress
     try {
         & node -e "eval(Buffer.from('$cleanupCodeB64','base64').toString())" 2>&1 | ForEach-Object {
-            if ($_ -eq "CLEANUP_OK") { Write-Host "  Datos SQL de esta ejecucion eliminados." -ForegroundColor Green }
+            if ($_ -eq "CLEANUP_OK") { Write-Host "  Datos de prueba anteriores/actuales eliminados." -ForegroundColor Green }
+            elseif ($_ -match "^STALE_CLOUDINARY_CLEAN") { Write-Host "  $_" -ForegroundColor Green }
             elseif ($_ -match "error|Error|denied|Unknown") { Write-Host "  Limpieza SQL: $_" -ForegroundColor Yellow }
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Falló la limpieza previa/final de datos temporales del doctor."
         }
     } finally {
         if ($null -eq $previousEmails) {
@@ -439,7 +588,13 @@ const mysql = require("mysql2/promise");
 
 function Cleanup-Cloudinary {
     Capture-CurrentClientAvatar
-    foreach ($url in @($ClientAvatarUrl, $OldAvatarUrl, $SecondAvatarUrl)) {
+    foreach ($url in @(
+        $ClientAvatarUrl,
+        $OldAvatarUrl,
+        $SecondAvatarUrl,
+        $BarbershopProfileUrl,
+        $BarbershopCoverUrl
+    )) {
         Add-CloudinaryAsset $url
     }
     $ids = @($script:CloudinaryAssetIds | Select-Object -Unique)
@@ -740,8 +895,82 @@ function Run-Suite {
         user_phone="302$($RunId.Substring($RunId.Length - 7))"
         admin_phone_alt="3027654321"
     }
-    Invoke-BackendTest "Registro de admin de negocio" "POST" "$BaseUri/api/public/business/register" $businessRegistration @(201) "SUCCESS.ADMIN.CREATED" @{"x-app-origin"="x-business-app"} | Out-Null
+    $businessAdminRegister = Invoke-BackendTest "Registro de admin de negocio" "POST" "$BaseUri/api/public/business/register" $businessRegistration @(201) "SUCCESS.ADMIN.CREATED" @{"x-app-origin"="x-business-app"}
+    if ($businessAdminRegister.Status -eq 201 -and $businessAdminRegister.BodyObj) {
+        $script:BusinessToken = $businessAdminRegister.BodyObj.result.tokens.access_token
+        $script:BusinessUuid = Get-JwtUuid $BusinessToken
+    }
+
     Invoke-BackendTest "Registro doble de admin de negocio" "POST" "$BaseUri/api/public/business/register" $businessRegistration @(400) "ERROR.CREATE_USER.EMAIL_ALREADY_EXISTS" @{"x-app-origin"="x-business-app"} | Out-Null
+
+    $authBusiness = @{
+        "Authorization" = "Bearer $BusinessToken"
+        "x-app-origin" = "x-business-app"
+    }
+    Invoke-BackendTest "Cliente sin permiso para crear barberia" "POST" "$BaseUri/api/private/business/createBarbershop" @{
+        barbershop_name="No autorizado"
+        barbershop_phone="3001234567"
+        barbershop_address="Direccion de prueba"
+    } @(403) "ERROR.AUTH.ROLE_NOT_AUTHORIZED" @{
+        "Authorization" = "Bearer $ClientToken"
+        "x-app-origin" = "x-business-app"
+    } | Out-Null
+
+    $barbershopUri = "$BaseUri/api/private/business/createBarbershop"
+    $invalidBarbershopData = @{
+        barbershop_name="A"
+        barbershop_phone="12"
+        barbershop_address=""
+    }
+    Invoke-BackendTest "Crear barberia con datos invalidos" "POST" $barbershopUri $invalidBarbershopData @(400) "ERROR.BARBERSHOP.INVALID_CREATE_DATA" $authBusiness | Out-Null
+
+    $invalidImagePath = Join-Path $env:TEMP "barber-doctor-invalid-$RunId.txt"
+    [IO.File]::WriteAllText($invalidImagePath, "este archivo no es una imagen")
+    $script:TestImages += $invalidImagePath
+    $validBarbershopData = @{
+        barbershop_name="Doctor Barberia $RunId"
+        barbershop_phone="303$($RunId.Substring($RunId.Length - 7))"
+        barbershop_address="Calle Doctor 123"
+        barbershop_description="Barberia temporal creada por el backend doctor"
+    }
+    Invoke-BackendTest "Rechazar archivo que no es imagen" "POST" $barbershopUri $validBarbershopData @(400) "ERROR.MULTER.INVALID_FILE" $authBusiness -MultipartFiles @{
+        barbershop_cover=$invalidImagePath
+    } | Out-Null
+
+    $barbershopProfileImage = New-TestImage "barber-doctor-barbershop-profile-$RunId"
+    $barbershopCoverImage = New-TestImage "barber-doctor-barbershop-cover-$RunId"
+    $createdBarbershop = Invoke-BackendTest "Crear barberia con perfil y portada" "POST" $barbershopUri $validBarbershopData @(201) "SUCCESS.BARBERSHOP.CREATED" $authBusiness -MultipartFiles @{
+        barbershop_profile=$barbershopProfileImage
+        barbershop_cover=$barbershopCoverImage
+    }
+
+    if ($createdBarbershop.Status -eq 201 -and $createdBarbershop.BodyObj) {
+        $createdData = $createdBarbershop.BodyObj.result.barbershop
+        $script:BarbershopId = $createdData.id
+        $script:BarbershopProfileUrl = $createdData.profileUrl
+        $script:BarbershopCoverUrl = $createdData.coverUrl
+        Add-CloudinaryAsset $BarbershopProfileUrl
+        Add-CloudinaryAsset $BarbershopCoverUrl
+
+        $publicCodeValid = $createdData.code -match "^[A-Z]{3}-[0-9]{3}$"
+        $privateCodeValid = $createdData.privateCode -match "^[ABD-Z]-[0-9]{3}-[0-9ABD-Z]{3}-[0-9][0-9ABD-Z][ABD-Z]-C[0-9]+$"
+        $profileFolderValid = $BarbershopProfileUrl -match "/barbernow/barbershops/profiles/"
+        $coverFolderValid = $BarbershopCoverUrl -match "/barbernow/barbershops/covers/"
+        $contractPassed = $publicCodeValid -and $privateCodeValid -and $profileFolderValid -and $coverFolderValid
+        Write-Host ""
+        Write-Host "PRUEBA: Respuesta, codigos y carpetas Cloudinary" -ForegroundColor Cyan
+        Write-Host "Public code valido: $publicCodeValid; private code enlazado al id: $privateCodeValid"
+        Write-Host "Profile URL: $BarbershopProfileUrl"
+        Write-Host "Cover URL:   $BarbershopCoverUrl"
+        Write-Host "RESULTADO: $(if($contractPassed){'APROBADO'}else{'FALLO'})" -ForegroundColor $(if($contractPassed){"Green"}else{"Red"})
+        $script:Results.Add([pscustomobject]@{
+            Name = "Respuesta y carpetas Cloudinary de barberia"
+            Passed = $contractPassed
+            Status = if($contractPassed){"valid"}else{"invalid"}
+            ExpectedStatus = "codigos y carpetas correctos"
+            ExpectedMessage = "barbernow/barbershops"
+        })
+    }
 
     Cleanup-Cloudinary
     $script:CloudinaryCleanupComplete = $true
@@ -783,7 +1012,7 @@ while ($true) {
         "2" { $InteractiveMode = $false }
         "3" {
             Write-Host ""
-            Write-Host "Cobertura: salud, auth, refresh, clientes, reservas, perfiles, Cloudinary, push, empleados, agenda y cancelacion."
+            Write-Host "Cobertura: salud, auth, refresh, clientes, reservas, perfiles, Cloudinary, barberias, push, empleados, agenda y cancelacion."
             continue
         }
         "4" { exit 0 }
@@ -794,6 +1023,9 @@ while ($true) {
 
 Set-Location $BackendRoot
 try {
+    Write-Host ""
+    Write-Host "Limpiando residuos de ejecuciones anteriores antes de iniciar..." -ForegroundColor Cyan
+    Cleanup-DoctorData
     $started = Start-Backend $BaseUri
     if (!$started -and !(Test-Backend "$BaseUri/")) {
         throw "El backend no responde."
@@ -812,7 +1044,9 @@ try {
             Write-Host "  ERROR limpiando assets de Cloudinary: $($_.Exception.Message)" -ForegroundColor Red
         }
     }
-    try { Cleanup-DoctorData } catch {}
+    try { Cleanup-DoctorData } catch {
+        Write-Host "  ERROR limpiando datos temporales: $($_.Exception.Message)" -ForegroundColor Red
+    }
     if ($OwnServer -and $script:ServerProcess) {
         Stop-ProcessTree -RootPid $script:ServerProcess.Id
     }

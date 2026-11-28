@@ -13,9 +13,21 @@ cloudinary.config({
   api_secret: process.env.API_SECRET,
 });
 
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
-const ALLOWED_EXTENSIONS = /jpeg|jpg|png|webp/;
-const ALLOWED_MIME_TYPES = /image\/jpeg|image\/jpg|image\/png|image\/webp/;
+export const MAX_IMAGE_FILE_SIZE = 5 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = new Set([".jpeg", ".jpg", ".png", ".webp"]);
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
+
+export const isAllowedImageFile = (
+  originalName: string,
+  mimeType: string,
+): boolean =>
+  ALLOWED_EXTENSIONS.has(path.extname(originalName).toLowerCase()) &&
+  ALLOWED_MIME_TYPES.has(mimeType.toLowerCase());
 
 const storage = new CloudinaryStorage({
   cloudinary: cloudinary,
@@ -33,6 +45,24 @@ const storage = new CloudinaryStorage({
           height: 400,
           crop: "fill",
           gravity: "face",
+        });
+        break;
+      case "barbershop_profile":
+        folderName = "barbernow/barbershops/profiles";
+        transformRules.push({
+          width: 600,
+          height: 600,
+          crop: "fill",
+          gravity: "auto",
+        });
+        break;
+      case "barbershop_cover":
+        folderName = "barbernow/barbershops/covers";
+        transformRules.push({
+          width: 1600,
+          height: 600,
+          crop: "fill",
+          gravity: "auto",
         });
         break;
       // cambiar a medida del desarrollo
@@ -63,12 +93,7 @@ const fileFilter = (
   file: Express.Multer.File,
   cb: multer.FileFilterCallback,
 ) => {
-  const extname = ALLOWED_EXTENSIONS.test(
-    path.extname(file.originalname).toLowerCase(),
-  );
-  const mimetype = ALLOWED_MIME_TYPES.test(file.mimetype);
-
-  if (!extname || !mimetype) {
+  if (!isAllowedImageFile(file.originalname, file.mimetype)) {
     const error = new Error("ERROR.MULTER.INVALID_FILE_TYPE") as
       & Error
       & { name: string; status: number };
@@ -82,6 +107,6 @@ const fileFilter = (
 
 export const upload = multer({
   storage,
-  limits: { fileSize: MAX_FILE_SIZE },
+  limits: { fileSize: MAX_IMAGE_FILE_SIZE },
   fileFilter,
 });
