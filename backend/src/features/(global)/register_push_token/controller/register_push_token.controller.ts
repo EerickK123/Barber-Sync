@@ -9,7 +9,9 @@ export const registerPushTokenController = async (
 ): Promise<void> => {
   try {
     const { uuid } = req.userPayload!;
-    const { token, deviceType } = req.body.pushTokenData;
+    const pushTokenData = req.body.pushTokenData;
+    const token = pushTokenData.token ?? pushTokenData.push_token;
+    const deviceType = pushTokenData.deviceType ?? pushTokenData.device_type;
 
     await registerPushTokenService(uuid, token, deviceType);
 

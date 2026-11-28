@@ -15,7 +15,7 @@ export const cancelEmployeeReservationService = async (
   const employee = await findEmployeeByUserUuid(employee_uuid);
   if (!employee) throwErrorHelper("ERROR.EMPLOYEE.NOT_FOUND", 404);
 
-  const employeeId = employee!.dataValues.employee_id!;
+  const employeeId = employee?.dataValues.employee_id as number;
 
   const reservation = await getReservationByIdAndEmployee(
     reservation_id,
@@ -26,7 +26,7 @@ export const cancelEmployeeReservationService = async (
 
   const now = Dayjs.tz();
   const reservationTime = Dayjs.utc(
-    reservation!.dataValues.reservation_datetime,
+    reservation?.dataValues.reservation_datetime,
   ).tz();
 
   const minutesDifference = reservationTime.diff(now, "minutes");

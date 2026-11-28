@@ -44,17 +44,17 @@ export const getEmployeeAgendaService = async (
     occupiedSlots: res.reservation_occupied_slots,
     statusId: res.reservation_status,
     client: {
-      uuid: res.client?.uuid!,
-      name: res.client?.user_name!,
-      lastName: res.client?.user_lastname!,
-      phone: res.client?.user_phone!,
-      avatar: res.client?.user_avatar ?? null,
+      uuid: res.Client?.uuid!,
+      name: res.Client?.user_name!,
+      lastName: res.Client?.user_lastname!,
+      phone: res.Client?.user_phone!,
+      avatar: res.Client?.user_avatar ?? null,
     },
     service: {
-      id: res.service?.sxb_id!,
-      name: res.service?.sxb_service_name!,
-      duration: res.service?.sxb_service_duration!,
-      price: Number(res.service?.sxb_price!),
+      id: res.ServiceDetails?.sxb_id!,
+      name: res.ServiceDetails?.sxb_service_name!,
+      duration: res.ServiceDetails?.sxb_service_duration!,
+      price: Number(res.ServiceDetails?.sxb_price!),
     },
   }));
 

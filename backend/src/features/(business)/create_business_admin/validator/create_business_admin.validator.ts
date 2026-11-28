@@ -2,7 +2,7 @@ import { Response, Request, NextFunction } from "express";
 import { createResponseHelper } from "../../../../global/helpers";
 import { z } from "zod";
 import { v2 as cloudinary } from "cloudinary";
-import { createUserSchema } from "@/features/(global)/create_user/schema/create_user.schema";
+import { createUserSchema } from "../../../(global)/create_user/schema/create_user.schema";
 
 export const createAdminValidator = async (
   req: Request,

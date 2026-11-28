@@ -21,7 +21,18 @@ export const findUserForToken = async (uuid: string): Promise<IUserDataForToken 
   }) as unknown as IUserDataForToken | null;
 };
 
-export const updateTokenById = async (tokenId: number, newTokenHash: string, newExpiresAtStr: string) => {
+export const updateTokenById = async (
+  tokenId: number,
+  previousTokenHash: string,
+  newTokenHash: string,
+  newExpiresAtStr: string,
+) => {
+  const token = await RefreshToken.findOne({
+    where: { rt_id: tokenId, rt_token: previousTokenHash },
+  });
+
+  if (!token) return [0];
+
   return await RefreshToken.update(
     {
       rt_token: newTokenHash,

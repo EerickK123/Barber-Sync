@@ -15,6 +15,7 @@ export const getValidationData = async (
   serviceByBarbershopId: number,
   dayOfWeek: number,
   date: string,
+  transaction?: Transaction,
 ) => {
   // Calculamos el inicio y fin del día en la zona horaria local (Bogotá) y los convertimos a UTC
   const startUtc = dayjs.tz(`${date} 00:00:00`).utc().format();
@@ -36,6 +37,9 @@ export const getValidationData = async (
           [Op.in]: [1, 2],
         },
       },
+      ...(transaction
+        ? { transaction, lock: transaction.LOCK.UPDATE }
+        : {}),
     }),
 
     Schedule.findOne({
@@ -60,6 +64,9 @@ export const getValidationData = async (
         employee_user: employeeUuid,
         employee_barbershop: barbershopId,
       },
+      ...(transaction
+        ? { transaction, lock: transaction.LOCK.UPDATE }
+        : {}),
     }),
 
     Barbershop.findByPk(barbershopId, {

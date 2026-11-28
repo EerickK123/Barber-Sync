@@ -5,6 +5,7 @@ import employeePublicRoutes from "./(employees)/employees.public.routes";
 import refreshSessionRoutes from "./(global)/refresh_session/refresh_session.route";
 import { appOriginMiddleware } from "../global/middlewares";
 import { AppOrigin } from "../global/types/global-types";
+import businessPublicRoutes from "./(business)/business.public.routes";
 
 const router = Router();
 
@@ -31,6 +32,12 @@ router.use(
   "/employees",
   appOriginMiddleware(AppOrigin.BUSINESS),
   employeePublicRoutes,
+);
+
+router.use(
+  "/business",
+  appOriginMiddleware(AppOrigin.BUSINESS),
+  businessPublicRoutes,
 );
 
 export default router;

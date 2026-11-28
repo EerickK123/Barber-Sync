@@ -10,5 +10,5 @@ export const upsertPushToken = async (
     nt_user: user_uuid,
     nt_token: token,
     nt_device_type: deviceType,
-  } as any);
+  });
 };

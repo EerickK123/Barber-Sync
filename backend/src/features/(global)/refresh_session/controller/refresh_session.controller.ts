@@ -9,7 +9,6 @@ export const refreshSessionController = async (
 ): Promise<void> => {
   try {
     const { refresh_token } = req.body;
-    console.log("refresh token ", refresh_token);
     const device = (req.headers["user-agent"] as string) ?? "unknown";
 
     const tokens = await refreshSessionService(refresh_token, device);

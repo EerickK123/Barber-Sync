@@ -1,5 +1,5 @@
 import { Employee, ServiceByEmployee, ServiceByBarbershop } from "../../../../global/db/model";
-import { Op } from "sequelize";
+import { Op, Transaction } from "sequelize";
 
 export const getEmployeeDataByUuid = async (uuid: string) => {
   return await Employee.findOne({
@@ -17,9 +17,14 @@ export const countValidBarbershopServices = async (barbershopId: number, service
   });
 };
 
-export const clearAndInsertEmployeeServices = async (employeeId: number, serviceIds: number[]) => {
+export const clearAndInsertEmployeeServices = async (
+  employeeId: number,
+  serviceIds: number[],
+  transaction: Transaction,
+) => {
   await ServiceByEmployee.destroy({
     where: { sxe_employee: employeeId },
+    transaction,
   });
 
   const bulkData = serviceIds.map((id) => ({
@@ -27,7 +32,7 @@ export const clearAndInsertEmployeeServices = async (employeeId: number, service
     sxe_service: id,
   }));
 
-  await ServiceByEmployee.bulkCreate(bulkData);
+  await ServiceByEmployee.bulkCreate(bulkData, { transaction });
   
   return true;
 };

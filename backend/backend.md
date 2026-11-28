@@ -1,0 +1,394 @@
+# Documentación técnica del backend de Proyecto Ágora
+
+**Repositorio inspeccionado:** `C:\Users\USUARIO\Desktop\Proyecto-Agora\backend`  
+**Documento:** `C:\Users\USUARIO\.copilot\session-state\394ac6ff-d902-4b14-bdbd-68014cbaf4fd\files\BACKEND_TECHNICAL_DOCUMENTATION.md`  
+**Alcance:** código TypeScript de `src`, configuración de `package.json`/`tsconfig.json` y nombres de variables de entorno. No se leyó `node_modules` ni se inspeccionaron valores de secretos de `.env`. Describe el código; las relaciones inferidas no certifican el esquema físico desplegado.
+
+## Índice
+
+
+1. [Alcance y mapa del código](#1-alcance-y-mapa-del-código)
+2. [Stack, configuración y scripts](#2-stack-configuración-y-scripts)
+3. [Arranque de Express, conexión y cron](#3-arranque-de-express-conexión-y-cron)
+4. [Arquitectura por features y flujo de petición](#4-arquitectura-por-features-y-flujo-de-petición)
+5. [Middlewares, respuestas y errores](#5-middlewares-respuestas-y-errores)
+6. [Montaje de rutas, origen y roles](#6-montaje-de-rutas-origen-y-roles)
+7. [Catálogo completo de endpoints montados](#7-catálogo-completo-de-endpoints-montados)
+8. [Inventario y explicación de features](#8-inventario-y-explicación-de-features)
+9. [Archivos globales y de entrada](#9-archivos-globales-y-de-entrada)
+10. [Modelos Sequelize y atributos](#10-modelos-sequelize-y-atributos)
+11. [Relaciones Sequelize configuradas](#11-relaciones-sequelize-configuradas)
+12. [Convenciones observadas](#12-convenciones-observadas)
+13. [Catálogo de mensajes `ERROR.*` y `SUCCESS.*`](#13-catálogo-de-mensajes-error-y-success)
+14. [Inconsistencias y límites visibles en el código](#14-inconsistencias-y-límites-visibles-en-el-código)
+15. [Comandos de uso](#15-comandos-de-uso)
+
+## 1. Alcance y mapa del código
+
+Se inspeccionaron 184 archivos `.ts` en `src`; la raíz del backend también contiene `package.json`, `package-lock.json`, `tsconfig.json`, `.env` y `.vscode`. No se observó un router versionado ni hostname/base URL fijo. Las rutas de este documento son paths desde la raíz HTTP e incluyen `/api`, configurado en la app. Se registran nombres de variables de `.env`, no sus valores.
+
+- `src\app.ts`: construcción y configuración de Express, conexión DB, health check, router y `listen`.
+- `src\index.ts`: punto de entrada, selección de puerto y activación diferida de cron.
+- `src\router\router.ts`: montaje de `/public` y `/private`.
+- `src\features\`: routers y funcionalidades por `(global)`, `(clients)`, `(employees)`, `(business)`.
+- `src\global\`: Sequelize, asociaciones, middlewares, helpers, tipos, librerías y cron.
+
+## 2. Stack, configuración y scripts
+
+### Dependencias declaradas
+
+| Área | Paquetes en `package.json` |
+|---|---|
+| HTTP | `express` 5, `cors` |
+| TypeScript | TypeScript 5, `ts-node`, `ts-node-dev`, `tsx`, `tsc-alias`, `tsconfig-paths` |
+| Persistencia | Sequelize 6, `mysql2`, `sequelize-cli` |
+| Validación | Zod 4 |
+| Identidad | `jsonwebtoken`, `bcrypt`, `uuid` |
+| Fechas | `dayjs`, `date-fns` |
+| Archivos | `multer`, `cloudinary`, `multer-storage-cloudinary` |
+| Tareas/entorno | `node-cron`, `dotenv` |
+
+El paquete figura como `baberia`, versión `1.0.0`, CommonJS. Scripts declarados:
+
+| Script | Comando | Efecto previsto |
+|---|---|---|
+| `npm run dev` | `ts-node-dev --respawn src/index.ts` | Desarrollo con reinicio ante cambios. |
+| `npm run build` | `tsc` | Compila a `dist` según tsconfig. |
+| `npm start` | `node dist/index.js` | Ejecuta compilado; presupone build previo. |
+
+No hay scripts `test`, `lint` ni `format`. `tsconfig.json`: `target: ES6`, `module: CommonJS`, `outDir: ./dist`, `rootDir: .`, `strict: true`, `esModuleInterop: true`, `baseUrl: .`, alias `@/* -> src/*`.
+
+### Entorno y Sequelize
+
+Variables referenciadas: `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `PORT`, `JWT_SECRET`, `CLOUD_NAME`, `API_KEY`, `API_SECRET`. Sequelize usa MySQL, timezone `+00:00`, `dateStrings: true`, `typeCast: true`, `logging: false`, pool `max:20`, `min:0`, `acquire:30000`, `idle:10000`. No se ve `sync()` de modelos, migraciones ni inicialización de tablas.
+
+## 3. Arranque de Express, conexión y cron
+
+### `src\app.ts`
+
+1. Importa Express/CORS, router, error handler, tipos, asociaciones DB, pool y `dotenv`.
+2. Exporta `app(port = 3000)` async; llama `dotenv.config()` dentro de la función y crea Express.
+3. Registra `cors()` sin opciones y `express.json()` antes de rutas.
+4. Ejecuta `setupAssociations()`; espera `db_pool.authenticate()`. Si falla, imprime error y ejecuta `process.exit(1)`.
+5. Define `GET /`, que devuelve `{success:true,result:{Headers:req.headers},message:"backend en linea"}`.
+6. Monta router en `/api`, luego `globalErrorHandler`, llama `App.listen(port, ...)` y devuelve la instancia.
+
+No se registra `express.urlencoded()` ni límite JSON personalizado. Cargas multipart se manejan con Multer. CORS no recibe una whitelist explícita.
+
+### `src\index.ts` y tareas cron
+
+`main()` llama `app(Number(process.env.PORT))` sin `await`/`.catch()` y programa `initCronJobs()` en `setTimeout(..., 2000)`. Si `PORT` falta, `Number(undefined)` es `NaN`; no activa el default `3000` de `app`, porque sí se pasa un argumento.
+
+`global/cron/start/start.cron.ts` arranca sólo `HourlyJobs()`, con expresión `0 * * * *`; `DailyJobs()` existe, pero su llamada está comentada. La programación no indica timezone. `global/cron/tasks/hourly/hourly.tasks.ts` busca reservas `status=1` entre `now - 600 días` y ahora, aunque el log las llama pendientes “hoy”. Para cada una calcula vencimiento `reservation_datetime + reservation_occupied_slots * 5 min`; si venció, cambia status a `2`. Errores individuales se registran y el bucle continúa. `daily/daily.tasks.ts` está vacío. El timeout para cron corre independientemente de que la promesa `app()` ya haya autenticado DB y ejecutado `listen`.
+
+## 4. Arquitectura por features y flujo de petición
+
+En general cada feature agrupa `route`, `validator`, `controller`, `service`, `model`, `types` (presencia/orden variables). Flujo: Express parser → router raíz → auth/origen/rol → router de feature → validador → controller → service → modelo de acceso a datos/Sequelize → respuesta. Los controladores async capturan errores y llaman `next(error)`; algunos validadores responden directamente. `model` en features suele ser funciones de consulta, no una clase Sequelize; entidades Sequelize están centralizadas en `global/db/model/tables`.
+
+## 5. Middlewares, respuestas y errores
+
+- `authMiddleware` (`global/middlewares/auth/auth.middleware.ts`): requiere `Authorization: Bearer `, verifica longitud/formato del JWT, exige `JWT_SECRET`, verifica firma y `uuid`; asigna uuid/role/name/lastname a `req.userPayload`. Responde directamente al error (generalmente 401; formato 400, secreto ausente 500); traduce TokenExpiredError/JsonWebTokenError a `ERROR.AUTH.*`.
+- `appOriginMiddleware` (`global/middlewares/appOrigin/appOrigin.Middleware.ts`): valida `x-app-origin` contra enum/lista, 403 `ERROR.ORIGIN.FORBIDDEN` si falta/no coincide y guarda valor en `req.appContext`. No inspecciona el HTTP `Origin`.
+- `roleRequiredMiddleware`: requiere usuario autenticado y compara rol por igualdad; 401 `ERROR.AUTH.MISSING_USER` o 403 `ERROR.AUTH.ROLE_NOT_AUTHORIZED`.
+- `globalErrorHandler`: si headers enviados delega a Express; luego resuelve Sequelize, Multer, `ERROR.*`, errores HTTP de librerías 4xx y fallback. Loguea status >=500.
+- `global/middlewares/index.ts` reexporta los anteriores.
+
+`ApiResponse<T>` y `createResponseHelper` producen `{success,result,message}`. Los errores usuales usan `success:false`, `result:{}`; hay excepciones documentadas debajo. Éxito suele HTTP 200; altas HTTP 201. Validadores que llaman `res.json` no pasan por el manejador global.
+
+| Error detectado por middleware global | HTTP | Mensaje |
+|---|---:|---|
+| Sequelize UniqueConstraint | 409 | `ERROR.DATABASE.DUPLICATE_ENTRY` |
+| Sequelize Validation | 400 | `ERROR.DATABASE.VALIDATION_FAILED` |
+| Sequelize Connection | 503 | `ERROR.DATABASE.CONNECTION_LOST` |
+| `MulterError` | 400 | `ERROR.MULTER.INVALID_FILE` |
+| App error cuyo mensaje empieza `ERROR.` | `err.status` o 500 | mensaje del error |
+| Error de librería con status/statusCode 4xx | mismo status | `ERROR.REQUEST.INVALID` |
+| Otros | 500 | `ERROR.INTERNAL_SERVER` |
+
+`throwErrorHelper(message,status)` crea Error, adjunta status y lo lanza. `createResponseHelper(success,result,message)` construye el envelope.
+
+## 6. Montaje de rutas, origen y roles
+
+```text
+Express
+└── /api                         src/app.ts
+    ├── /public                  src/router/router.ts
+    │   ├── /auth /session /clients /employees
+    └── /private                 authMiddleware antes de rutas privadas
+        ├── /clients             origen CLIENT + rol client
+        ├── /employees           origen BUSINESS + rol Employee
+        └── /notifications       origen ADMIN, BUSINESS o CLIENT
+```
+
+| Enum | Valor exacto de `x-app-origin` |
+|---|---|
+| `AppOrigin.ADMIN` | `x-admin-web` |
+| `AppOrigin.BUSINESS` | `x-business-app` |
+| `AppOrigin.CLIENT` | `x-client-app` |
+
+Roles `UserRole`: `BusinessAdmin=1`, `Employee=2`, `client=3`, `AppAdmin=4`.
+
+| Grupo | Origen | Bearer | Restricción de rol del router |
+|---|---|---|---|
+| `/api/public/auth` y `/session` | Los tres valores | No | Para login, el service limita: ADMIN→AppAdmin; BUSINESS→BusinessAdmin/Employee; CLIENT→client. |
+| `/api/public/clients` | `x-client-app` | No | Alta pública client. |
+| `/api/public/employees` | `x-business-app` | No | Alta pública employee. |
+| `/api/private/clients` | `x-client-app` | Sí | `user_role === client`. |
+| `/api/private/employees` | `x-business-app` | Sí | `user_role === Employee`. |
+| `/api/private/notifications` | Los tres | Sí | No agrega middleware de rol. |
+| `/` | No requerido | No | Público. |
+
+## 7. Catálogo completo de endpoints montados
+
+En las rutas públicas debe enviarse `x-app-origin` según grupo. En las privadas son obligatorios `Authorization: Bearer <JWT>` y el origen/rol indicado. `User-Agent` no es requisito declarado; login/refresh y altas lo usan como dispositivo (con fallbacks). No hay hostname/base URL fijo en el repo. Para body JSON se usa el parser global; en rutas con avatar, parte opcional `user_avatar` multipart.
+
+| Método y ruta completa | Headers | Body / query / params | Éxito esperado | Acceso |
+|---|---|---|---|---|
+| `GET /` | Ninguno | Sin parámetros | 200; `result.Headers` reproduce headers de request; `backend en linea`. | Público. |
+| `POST /api/public/auth/login` | `x-app-origin` cualquiera de los 3; `User-Agent` opcional (fallback `unknown`) | JSON `{email,password}`; email válido y password 6–128 chars. | 200; `result.tokens={access_token,refresh_token}`; `SUCCESS.LOGIN.AUTHENTICATED`. | Público; rol de login depende del origen. |
+| `POST /api/public/session/refresh` | `x-app-origin` cualquiera; `User-Agent` usado como dispositivo (fallback `unknown`) | JSON `{refresh_token:string no vacía}` | 200; `result.tokens={access_token,refresh_token}`; `SUCCESS.SESSION.REFRESHED`. | Público, sin access JWT; origen sólo pasa whitelist. |
+| `POST /api/public/clients/register` | `x-client-app`; UA opcional; opcional multipart `user_avatar` | `user_name`, `user_lastname`, `user_email`, `user_password`, `user_phone`; JSON directo o `data` (JSON string/objeto), wrapper opcional `create_client_data`. | 201; `result.tokens`; `SUCCESS.CLIENT.CREATED`. | Público, origen cliente. |
+| `POST /api/public/employees/register` | `x-business-app`; UA opcional; opcional multipart `user_avatar` | Mismos campos base; el código reconoce wrapper `create_client_data`. | 201; `result.tokens`; `SUCCESS.CLIENT.CREATED`. | Público, origen negocio; crea User Employee, no perfil Employee. |
+| `POST /api/private/clients/getBarbershopProfile` | Bearer; `x-client-app` | JSON `{barbershop_code:"AAA-000"}`, regex `^[A-Z]{3}-[0-9]{3}$`. | 200; `result.data={barbershop_info,calendar,services,employees}`; `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`. | Privado client (3). |
+| `GET /api/private/clients/getClientProfile` | Bearer; `x-client-app` | Sin body/query/params | 200; `result.profile={name,lastName,email,avatar,phone}`; `SUCCESS.CLIENT.PROFILE_RECOVERED`. | Privado client (3). |
+| `POST /api/private/clients/createReservation` | Bearer; `x-client-app` | JSON `reservation_info`: barbería y servicio enteros positivos, empleado string, `reservation_datetime` con forma `YYYY-MM-DD HH:mm`. | 200; `result.isCreated` boolean; `SUCCESS.RESERVATION.CREATED`. Hora de pared Bogotá. | Privado client (3). |
+| `GET /api/private/clients/getBarbershops` | Bearer; `x-client-app` | Sin body/query/params | 200; `result.barbershops` array; `SUCCESS.BARBERSHOPS.RECOVERED`. | Privado client (3). |
+| `GET /api/private/clients/getClientReservations` | Bearer; `x-client-app` | Query opcional `status_id` (1–4), `page`, `limit` (dígitos); defaults efectivos 1/1/20. | 200; `result={reservations:[...],pagination:{total_items,total_pages,current_page,limit}}`; `SUCCESS.RESERVATIONS.RECOVERED`. | Privado client (3). |
+| `POST /api/private/clients/joinBarbershop` | Bearer; `x-client-app` | JSON `{barbershop_code:"AAA-000"}` | 200; `result.joined` boolean; `SUCCESS.BARBERSHOP.JOINED`. | Privado client (3). |
+| `PATCH /api/private/clients/updateClientProfile` | Bearer; `x-client-app`; opcional multipart `user_avatar` | `data` JSON/objeto, wrapper `update-profile`, dentro `profile_info` con `name,lastName,phone,email` obligatorios; `currentPassword,newPassword` opcionales, pero ambos juntos. | 200; `result.updated` boolean; `SUCCESS.CLIENT.PROFILE_UPDATED`. | Privado client (3). |
+| `PATCH /api/private/clients/updateReservation` | Bearer; `x-client-app` | JSON `reservation_info`: `reservation_id` positivo obligatorio; al menos otro campo opcional: `reservation_barbershop`, `reservation_datetime`, `reservation_employee`, `reservation_service`, `reservation_status`. | 200; `result.isUpdated` boolean; `SUCCESS.RESERVATION.UPDATED`. | Privado client (3), reserva buscada por uuid autenticado. |
+| `POST /api/private/employees/linkEmployeeToBarbershop` | Bearer; `x-business-app` | JSON `{barbershop_private_code:string}`; regex `^[ABD-Z]-\d{3}-[0-9ABD-Z]{3}-\d[0-9ABD-Z][ABD-Z]-C\d+$`. | 200; `result.joined` boolean; `SUCCESS.BARBERSHOP.JOINED`. | Privado Employee (2). |
+| `GET /api/private/employees/getBarbershopServices` | Bearer; `x-business-app` | Sin body/query/params | 200; `result.barbershop_services=[{id,name}]`; mensaje actual `SUCCESS.RESERVATIONS.RECOVERED`. | Privado Employee (2). |
+| `POST /api/private/employees/syncEmployeeServices` | Bearer; `x-business-app` | JSON `{service_ids:number[]}`; no vacío, positivos (no exige enteros). | 200; `result.Services_sync` boolean; `SUCCESS.EMPLOYEE_SERVICES.SYNCED`. | Privado Employee (2). |
+| `GET /api/private/employees/getOnboardingStatus` | Bearer; `x-business-app` | Sin body/query/params | 200; `result={barbershopJoined,syncServices}`; `SUCCESS.EMPLOYEE.STATUS_RETRIEVED`. | Privado Employee (2). |
+| `GET /api/private/employees/getEmployeeSchedule` | Bearer; `x-business-app` | Query opcional fechas `YYYY-MM-DD`, `status` 1–4, `page`/`limit` enteros ≥1. Defaults status 1/page 1/limit 20. | 200; `result={reservations,pagination}`; reservas con datetime, slots, statusId, client/service; `SUCCESS.EMPLOYEE_AGENDA.FETCHED`. | Privado Employee (2). |
+| `POST /api/private/notifications/registerPushToken` | Bearer; origen cualquiera de los tres | Validator declara `pushTokenData.push_token` + `device_type`; controller consume `pushTokenData.token` + `deviceType`. | Si pasa, 200; `result:{}`; `SUCCESS.TOKEN.REGISTERED`. | Privado, sin rol restringido por este router. |
+
+**Shapes de salida:** el perfil de barbería incluye datos básicos, galería, calendario de 21 días, servicios, empleados y skills; el calendario etiqueta reservas propias y sólo para ellas agrega `service_info`. Reservas de cliente contienen fecha local, estado, barbería/servicio/empleado y paginación. Agenda de empleado transforma cliente y servicio. Auth devuelve access JWT de 1h y refresh token rotatorio persistido como hash bcrypt con vencimiento calculado a 30 días.
+
+## 8. Inventario y explicación de features
+
+Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican; no se presuponen.
+
+### `(global)`
+
+#### `auth`
+- `auth.route.ts`: `POST /login`.
+- `validator/auth.validator.ts`: valida email y password de 6–128.
+- `controller/auth.controller.ts`: lee email/password, origen y User-Agent; devuelve tokens.
+- `service/auth.service.ts`: consulta usuario, aplica mapa origen/rol, compara bcrypt, genera JWT y persiste refresh.
+- `model/auth.model.ts`: `User.findOne` por `user_email`.
+- `types/auth.types.ts`: `authDTO` con email/password.
+
+#### `refresh_session`
+- Route `POST /refresh`; validator exige refresh token no vacío; controller extrae token/UA, lo registra en consola y responde.
+- Service genera 64 bytes aleatorios hex, hash bcrypt factor 12, consulta hashes vigentes por device, compara, rota refresh y firma JWT 1h; vigencia refresh 30 días.
+- Model consulta tokens activos, obtiene usuario, actualiza token o upsert por usuario/device.
+- Types: DTO/respuesta y estructuras de token/usuario.
+
+#### `register_push_token`
+- Route `POST /registerPushToken` bajo private notifications.
+- Validator intenta validar token y tipo de dispositivo.
+- Controller extrae UUID, token y device type de body.
+- Service delega; model llama `NotificationToken.upsert`.
+- Types: enum `ios|android|web`, DTO en camelCase.
+
+#### `create_user` (utilidad, sin endpoint propio)
+- `index.ts` exporta schema/service/DTO.
+- `schema/create_user.schema.ts`: nombre/apellido trim 2–128, email, password 6–128, teléfono 7–15 con dígitos/`+`.
+- `types/create_user.types.ts`: datos `user_*`, rol, uuid opcional, avatar.
+- Service genera UUID, hash bcrypt 12, obtiene URL de `file.path`, rechaza email existente.
+- Model hace `User.findOrCreate` por email. Sin route/controller; compartido por altas client/employee/admin.
+
+### `(clients)`
+
+`clients.public.feature.routes.ts` monta alta; `clients.private.features.routes.ts` agrega ocho subrouters.
+
+| Feature | Controller / service | Model, validator, types y route |
+|---|---|---|
+| `create_client` | Controller extrae JSON multipart/wrapper, origen/UA/avatar, responde tokens y limpia Cloudinary ante error. Service crea User rol client, fila Client y autentica. | Model `insertClient(uuid)`; validator aplica schema común y limpia archivo en error; types reutilizados de create_user; route POST `/` con Multer `user_avatar`. |
+| `client_profile` | Controller toma uuid JWT; service da 404 si falta y mapea name/lastName/email/avatar/phone. | Model consulta User por uuid y atributos perfil; types de respuesta persistida/salida; sin validator; GET `/`. |
+| `get_barbershops_by_client` | Controller uuid→lista; service pasa llamada. | Model barberías activas relacionadas por BarbershopByClient; sin validator/types propios; GET `/`. |
+| `barbershop_profile` | Controller body code + uuid; service arma perfil, servicios, staff y calendario 21 días desde lunes Bogotá; separa reservas propias. | Model eager-load barbería activa, Schedule, Gallery, servicios, Employee activo, skills y reservas status 1 del rango; validator regex AAA-000; types ORM/output; POST `/`. |
+| `create_reservation` | Controller lee `reservation_info`; service valida fecha Bogotá, slots de 5 min, horario, existencia, employee-service y solapamiento; transacción inserta. | Model busca reservas/horario/servicio/empleado/barbería y relación de servicio; validator body Zod; types `ICreateReservationData`; POST `/`. |
+| `get_client_reservations` | Controller parsea query y defaults; service status default 1, orden ASC para status 1 y DESC en otros, paginación/map output. | Model `findAndCountAll` y relaciones Status/Barbershop/Service/Employee/User; validator status 1–4 y page/limit dígitos; types response/filtros; GET `/`. |
+| `join_barbershop` | Controller UUID/code; service traduce no encontrada a 404 y repetida a 409. | Model busca barbería y `findOrCreate` BXC; validator regex AAA-000; DTO con code y uuid; POST `/`. |
+| `update_client_profile` | Controller extrae uuid/data `update-profile`; service valida password actual, hash nuevo, actualiza avatar y borra Cloudinary anterior; limpia nuevo avatar al fallar service. | Model busca/actualiza User; validator requiere todos los campos base y ambas contraseñas juntas; types `profile_info`; PATCH `/` con Multer avatar. |
+| `update_reservations` | Controller uuid + `reservation_info`; service valida pertenencia, normaliza valores y si reprograma verifica barbería/staff/servicio/horario/solapes, luego transacción. | Model carga reserva por id+cliente, carga datos de validación y actualiza; validator id más al menos otro campo; types input/targets/payload; PATCH `/`. |
+
+### `(employees)`
+
+`employees.public.routes.ts` monta registro. `employees.private.routes.ts` monta link, servicios, sync, onboarding y agenda.
+
+| Feature | Controller / service | Model, validator, types y route |
+|---|---|---|
+| `create_employee` | Controller extrae data/avatar y emite tokens; service crea User rol Employee y ejecuta auth; no crea Employee profile. | Usa `create_user`; validator reutiliza schema y wrapper `create_client_data`; no tipos/model propios; POST `/` con Multer. |
+| `link_employee_to_barbershop` | Controller UUID + código; service extrae barbería desde sufijo `-C`, valida, enlaza Employee y rota código privado. | Model lee Barbería, crea Employee y actualiza código; validator regex privada; sin types propios; POST `/`. |
+| `get_barbershop_services` | Controller obtiene UUID; service proyecta `{id,name}`. | Model localiza empleado activo y servicios de barbería; types `IBarbershopService`/`IServiceOutput`; sin validator; GET `/`. |
+| `sync_employee_services` | Controller recibe `service_ids`; service valida pertenencia a barbería y sincroniza. | Model obtiene empleado, cuenta IDs válidos, borra anteriores y bulk-create; validator array no vacío de positivos; sin types propios; POST `/`. |
+| `onboarding_status` | Controller UUID; service calcula `barbershopJoined` y `syncServices`. | Model busca empleado activo y cuenta skills; no validator/types. El service está en `service/onboarding_status.model.ts`; GET `/`. |
+| `get_employee_schedule` | Controller convierte query; service resuelve fechas Bogotá, paginación y shape de agenda. | Model consulta reservas con usuario cliente y servicio; validator fechas/status/page/limit; types de filtros; GET `/`. |
+| `cancel_reservation` | Controller toma UUID/param; service busca empleado, reserva pendiente y aplica corte de 30 min antes de cambiar status a 4. | Model consulta empleado/reserva y actualiza; validator valida `reservation_id`; sin types; route está vacío y no está agregado, por tanto no hay endpoint montado. |
+
+### `(business)`
+
+- `create_business_admin`: subrouter interno declara POST `/` (avatar+validator+controller); `business.public.routes.ts` lo monta en `/register`. Controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User rol BusinessAdmin, fila Admin y auth; model inserta Admin; types extienden createUserDTO. El router `business.public.routes.ts` no se monta desde `features.public.routes.ts`; no llega al router principal.
+- `create_barbershop`: route, controller, model, service, types y validator son archivos vacíos.
+- `business.private.routes.ts`: vacío y no importado en el árbol principal.
+
+## 9. Archivos globales y de entrada
+
+### Routers y arranque
+
+- `src\app.ts`: CORS, JSON parser, asociaciones, conexión, health check, `/api`, middleware global y listen (detalle sección 3).
+- `src\index.ts`: llama `app(Number(PORT))` y programa cron 2 segundos después, sin await.
+- `src\router\router.ts`: monta `/public` y `/private`; todo `/private` pasa `authMiddleware` antes de las rutas. Bloque comentado `API_ROUTES` no participa en runtime y no equivale al mapa actual.
+- `src\features\features.public.routes.ts`: auth/session/client/employee; aplica appOrigin por grupo.
+- `src\features\features.private.routes.ts`: rutas privadas client/employee/notification con origen y roles indicados; importa `authMiddleware` sin usarlo porque se aplica en router raíz.
+
+### Tipos, helpers y middlewares
+
+- `global/types/global-types.ts`: augmentación Express `Request.appContext`/`userPayload`; enums `UserRole`, `AppOrigin`; `ApiResponse<T>` y `tokenPayload`. Este último declara `user_role` como `UserRole.client`, aunque el auth firma usuarios de varios roles.
+- `global/helpers/index.ts`: barrel de helpers.
+- `global/helpers/error/error.helper.ts`: `throwErrorHelper(message,status)` crea Error y adjunta status.
+- `global/helpers/response/api.response.helper.ts`: `createResponseHelper` construye envelope.
+- `global/middlewares/index.ts`: barrel de auth/origin/role/error.
+- `global/middlewares/auth/auth.middleware.ts`: Bearer y verificación JWT, crea contexto de usuario.
+- `global/middlewares/appOrigin/appOrigin.Middleware.ts`: whitelist `x-app-origin`, asigna contexto.
+- `global/middlewares/roleRequired/roleRequired.middleware.ts`: rol exacto.
+- `global/middlewares/errorHandler/errorHandler.middleware.ts`: resolución, status, envelope y logging.
+
+### Librerías compartidas y cron
+
+- `global/lib/dayjs/index.ts`: plugins duration/isBetween/customParseFormat/utc/timezone; locale español y zona predeterminada `America/Bogota`.
+- `global/lib/multer/index.ts`: Cloudinary se configura al importar; max size 5 MiB; carpetas/transforms por `user_avatar`, `coverPic`, `gallery`; allowed formats jpg/jpeg/png/webp; filter compara extensión y MIME.
+- `global/cron/start/start.cron.ts`: inicia job horario; declara diario pero llamada comentada.
+- `global/cron/tasks/index.ts`: reexporta tarea horaria.
+- `global/cron/tasks/hourly/hourly.tasks.ts`: completa reservas pendientes vencidas.
+- `global/cron/tasks/daily/daily.tasks.ts`: vacío.
+
+### Base de datos
+
+- `global/db/config/db-config.ts`: crea pool Sequelize MySQL y lee variables DB.
+- `global/db/model/index.ts`: importa/reexporta modelos y `setupAssociations`.
+- `global/db/model/relationships/relationships.model.ts`: define asociaciones listadas abajo.
+- `global/db/model/tables/<entidad>/*.model.ts`: entidad Sequelize por tabla; `types/*.types.ts` acompaña atributos TypeScript.
+
+## 10. Modelos Sequelize y atributos
+
+Los tipos siguientes son los `DataTypes` declarados; NN = `allowNull:false`, AI = `autoIncrement`. Todos configuran `timestamps:false`. Las definiciones revisadas no incluyen `references` explícitos; los enlaces se expresan mediante asociaciones Sequelize. Son inferencias del código, no inspección del schema físico.
+
+| Modelo / tabla | Atributos definidos |
+|---|---|
+| `User` / `users` | `uuid` STRING(36) PK; `user_role` INTEGER NN; `user_name`, `user_lastname` STRING(100) NN; `user_email` STRING(150) NN unique; `user_phone` STRING(20) NN unique; `user_password` STRING(255) NN; `user_avatar` STRING(255) nullable. |
+| `Role` / `role` | `role_id` INTEGER PK AI; `role_name` STRING(100) NN unique. |
+| `Admin` / `admins` | `admin_id` INTEGER PK AI; `admin_user` STRING(36) NN unique; `admin_phone_alt` STRING(20) nullable. |
+| `Client` / `clients` | `client_id` INTEGER PK AI; `client_user` STRING(36) NN unique. |
+| `Barbershop` / `barbershops` | `barbershop_id` INTEGER PK AI; `barbershop_admin` INTEGER NN; `barbershop_name` STRING(150) NN; `barbershop_phone` STRING(20) NN; `barbershop_code` STRING(50) NN unique; `barbershop_private_code` STRING(50) NN unique; `barbershop_address` STRING(200) NN; `barbershop_description` STRING(500) nullable; `barbershop_cover_url`, `barbershop_profile_url` STRING(255) nullable; `barbershop_tier` TINYINT NN default 1; `barbershop_is_active` BOOLEAN NN default true. |
+| `BarbershopByClient` / `barbershops_by_client` | `bxc_id` INTEGER PK AI; `bxc_barbershop` INTEGER NN; `bxc_client` STRING(36) NN. |
+| `BarbershopGallery` / `barbershop_gallery` | `gallery_id` INTEGER PK AI; `gallery_barbershop` INTEGER NN; `gallery_url` STRING(255) NN; `gallery_caption` STRING(150) nullable; `gallery_created_at` DATE default NOW. |
+| `Employee` / `employees` | `employee_id` INTEGER PK AI; `employee_barbershop` INTEGER NN; `employee_user` STRING(36) NN; `employee_is_active` BOOLEAN NN default true. |
+| `Schedule` / `schedule` | `schedule_id` INTEGER PK AI; `schedule_barbershop` INTEGER NN; `schedule_day_of_week` INTEGER NN; `schedule_open_time`, `schedule_close_time` TIME NN. |
+| `ServiceByBarbershop` / `services_by_barbershop` | `sxb_id` INTEGER PK AI; `sxb_barbershop` INTEGER NN; `sxb_service_name` STRING(150) NN; `sxb_service_duration` TIME NN; `sxb_price` DECIMAL(10,2) NN default 0.0. |
+| `ServiceByEmployee` / `services_by_employees` | `sxe_id` INTEGER PK AI; `sxe_employee` INTEGER NN; `sxe_service` INTEGER NN. |
+| `Reservation` / `reservations` | `reservation_id` INTEGER PK AI; `reservation_client` STRING(36) NN; `reservation_employee`, `reservation_service`, `reservation_barbershop`, `reservation_status` INTEGER NN; `reservation_datetime` DATE NN; `reservation_start_slot`, `reservation_occupied_slots` INTEGER NN; `reservation_created_at` DATE default NOW. |
+| `Status` / `status` | `status_id` INTEGER PK AI; `status` STRING(100) NN unique. |
+| `ActionCode` / `action_codes` | `action_code_id` INTEGER PK AI; `action_code` STRING(100) NN unique. |
+| `Log` / `log` | `log_id` INTEGER PK AI; `log_barbershop` INTEGER NN; `log_user` STRING(36) NN; `log_action_code` INTEGER NN; `log_description` STRING(255) nullable; `log_created_at` DATE default NOW. |
+| `RefreshToken` / `refresh_tokens` | `rt_id` INTEGER PK AI; `rt_user` STRING(36) NN; `rt_token` STRING(512) NN; `rt_device` STRING(255) NN; `rt_expires_at` DATE NN; `rt_created_at` DATE default NOW. |
+| `NotificationToken` / `notification_tokens` | `nt_id` INTEGER PK AI; `nt_user` STRING(36) NN; `nt_token` STRING(512) NN unique; `nt_device_type` ENUM(`android`,`ios`,`web`) NN; `nt_created_at`, `nt_updated_at` DATE default NOW. |
+| `NotificationPreference` / `notification_preferences` | `np_id` INTEGER PK AI; `np_user` STRING(36) NN unique; `np_push`, `np_email` BOOLEAN NN default true; `np_sms`, `np_whatsapp` BOOLEAN NN default false; `np_created_at`, `np_updated_at` DATE default NOW. |
+
+## 11. Relaciones Sequelize configuradas
+
+Relaciones visibles en `setupAssociations()`:
+
+- Role `hasMany` User por `user_role`; User `belongsTo` Role (alias `Role`).
+- User `hasOne` Admin (`AdminProfile`) y Client (`ClientProfile`); ambos perfiles `belongsTo` User (`User`).
+- Admin `hasMany` Barbershop (`ManagedBarbershops`); Barbershop `belongsTo` Admin (`Admin`).
+- Barbershop `hasMany` Gallery (`Gallery`), BXC (`BarbershopClients`), Employee (`Employees`), Schedule (`Schedules`), ServiceByBarbershop (`BarbershopServices`) y Reservation (`BarbershopReservations`).
+- Gallery/Schedule/ServiceByBarbershop/Employee/Reservation pertenecen a Barbería mediante sus FK; alias según asociaciones: `Barbershop`, salvo cuando no se especifica alias.
+- User `hasMany` BXC (`VisitedBarbershops`); BXC `belongsTo` User como `Client`.
+- User `hasMany` Employee (`EmployeeProfiles`); Employee `belongsTo` User como `User`; Employee `belongsTo` Barbershop (`Barbershop`).
+- Employee `hasMany` ServiceByEmployee (`EmployeeServices`) y Reservation (`Reservations`). ServiceByEmployee `belongsTo` Employee.
+- ServiceByBarbershop `hasMany` ServiceByEmployee (`Providers`); join `belongsTo` servicio con alias `ServiceDetails`.
+- User `hasMany` Reservation (`UserReservations`); Reservation `belongsTo` User como `Client`.
+- Reservation `belongsTo` Employee (`Employee`), ServiceByBarbershop (`ServiceDetails`), Barbershop (`Barbershop`) y Status (`Status`). Status `hasMany` Reservation.
+- Barbershop/User `hasMany` Log (alias `Logs`); ActionCode `hasMany` Log; Log `belongsTo` ActionCode (`Action`).
+- User `hasMany` RefreshToken (`RefreshTokens`) y NotificationToken (`NotificationTokens`); ambos tokens pertenecen a User (`User`).
+- User `hasOne` NotificationPreference (`NotificationPreferences`); preference `belongsTo` User (`User`).
+
+Las relaciones de varios a varios se representan mediante tablas/entidades join (`BarbershopByClient`, `ServiceByEmployee`); no hay `belongsToMany` en este archivo.
+
+## 12. Convenciones observadas
+
+- **Dominios/capas:** grupos entre paréntesis `(clients)`, `(employees)`, `(global)`, `(business)`; carpetas de feature `snake_case`; capas frecuentes `controller`, `model`, `service`, `types`, `validator`, y `schema` en create_user.
+- **Archivos:** mayormente `snake_case.ts`; sufijos típicos `.route.ts`, `.validator.ts`, `.service.ts`, `.model.ts`, `.types.ts`. Excepciones: agregadores `*.routes.ts`, `sync_employee_services.ts` sin sufijo controller, `get_reservations.route.ts`, `update_reservation.route.ts`, `service/onboarding_status.model.ts`.
+- **Variables/funciones:** usualmente `camelCase`; DTO/columnas y parte de variables usan `snake_case`; constantes de límites/defaults en `UPPER_SNAKE_CASE` (`MAX_FILE_SIZE`, `DEFAULT_LIMIT`).
+- **Tipos:** interfaces suelen llevar `I` + PascalCase; algunos DTO no (`authDTO`, `createUserDTO`, `joinClientToBarbershopByCodeDTO`).
+- **Modelos:** exports de instancia Sequelize en PascalCase (`User`, `Reservation`), no clases propias; tablas/campos en snake_case con prefijos de dominio (`reservation_`, `sxb_`, `sxe_`, `bxc_`).
+- **Rutas:** paths camelCase (`/getClientProfile`, `/linkEmployeeToBarbershop`); acción `getBarbershopProfile` es POST. Capitalización de roles no uniforme (`BusinessAdmin`, `Employee`, `client`, `AppAdmin`).
+- **Mensajes:** literales en mayúsculas con puntos `ERROR.*` y `SUCCESS.*`; no hay enum/catálogo central. Respuestas usan `{success,result,message}`; éxito normalmente 200, altas 201.
+
+## 13. Catálogo de mensajes `ERROR.*` y `SUCCESS.*`
+
+Literales únicos de `src`; algunos pertenecen a features no montadas/incompletas.
+
+### Errores
+
+- **ADMIN / CLIENT / usuario:** `ERROR.ADMIN.USER_UUID_NOT_FOUND`, `ERROR.CLIENT.BOTH_PASSWORDS_REQUIRED`, `ERROR.CLIENT.INVALID_CURRENT_PASSWORD`, `ERROR.CLIENT.INVALID_JSON_FORMAT`, `ERROR.CLIENT.INVALID_UPDATE_DATA`, `ERROR.CLIENT.PROFILE_NOT_FOUND`, `ERROR.CLIENT.UPDATE_FAILED_OR_NOT_FOUND`, `ERROR.CLIENT.USER_NOT_FOUND`, `ERROR.CLIENT.USER_UUID_NOT_FOUND`, `ERROR.CREATE_ADMIN.INVALID_DATA`, `ERROR.CREATE_CLIENT.INVALID_DATA`, `ERROR.CREATE_USER.EMAIL_ALREADY_EXISTS`.
+- **AUTH / ORIGIN / sesión:** `ERROR.AUTH.INVALID_CREDENTIALS`, `ERROR.AUTH.INVALID_DATA`, `ERROR.AUTH.INVALID_TOKEN`, `ERROR.AUTH.INVALID_TOKEN_FORMAT`, `ERROR.AUTH.MISSING_JWT_SECRET_KEY`, `ERROR.AUTH.MISSING_TOKEN`, `ERROR.AUTH.MISSING_USER`, `ERROR.AUTH.ROLE_NOT_AUTHORIZED`, `ERROR.AUTH.TOKEN_EXPIRED`, `ERROR.LOGIN.SERVER_ENV_MISSING`, `ERROR.ORIGIN.FORBIDDEN`, `ERROR.REFRESH.INVALID_DATA`, `ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN`, `ERROR.REFRESH.USER_NOT_FOUND`, `ERROR.SERVER.ENV_MISSING`.
+- **Barbería / empleado / servicio:** `ERROR.BARBERSHOP.ALREADY_JOINED`, `ERROR.BARBERSHOP.CLOSED_DAY`, `ERROR.BARBERSHOP.NOT_FOUND`, `ERROR.BARBERSHOP_PROFILE.INVALID_DATA`, `ERROR.EMPLOYEE.ALREADY_LINKED`, `ERROR.EMPLOYEE.NOT_FOUND`, `ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE`, `ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE`, `ERROR.EMPLOYEE_AGENDA.INVALID_DATA`, `ERROR.JOIN_BARBERSHOP.INVALID_DATA`, `ERROR.SERVICE.INVALID_DURATION`, `ERROR.SERVICE.NOT_FOUND`, `ERROR.SERVICES.INVALID_FOR_BARBERSHOP`, `ERROR.SYNC_SERVICES.INVALID_DATA`.
+- **DB / HTTP / archivos:** `ERROR.DATABASE.CONNECTION_LOST`, `ERROR.DATABASE.DUPLICATE_ENTRY`, `ERROR.DATABASE.VALIDATION_FAILED`, `ERROR.INTERNAL_SERVER`, `ERROR.MULTER.INVALID_FILE`, `ERROR.MULTER.INVALID_FILE_TYPE`, `ERROR.REQUEST.INVALID`.
+- **Push token:** `ERROR.PUSH_TOKEN.INVALID_DATA`.
+- **Reservas:** `ERROR.RESERVATION.BEFORE_OPENING`, `ERROR.RESERVATION.CANCELLATION_TIME_EXPIRED`, `ERROR.RESERVATION.INVALID_DATA`, `ERROR.RESERVATION.INVALID_DATE`, `ERROR.RESERVATION.INVALID_ID`, `ERROR.RESERVATION.INVALID_PAST_DATE`, `ERROR.RESERVATION.INVALID_SLOT_INTERVAL`, `ERROR.RESERVATION.NO_DATA_PROVIDED`, `ERROR.RESERVATION.NOT_FOUND_OR_NOT_PENDING`, `ERROR.RESERVATION.NOT_FOUND_OR_UNAUTHORIZED`, `ERROR.RESERVATION.OUT_OF_SCHEDULE_LIMITS`, `ERROR.RESERVATION.TIME_SLOT_OVERLAP`, `ERROR.RESERVATION.UNKNOWN_ERROR`, `ERROR.RESERVATION.UPDATE_FAILED`, `ERROR.RESERVATIONS.INVALID_QUERY_PARAMS`.
+
+### Éxitos
+
+`SUCCESS.ADMIN.CREATED`, `SUCCESS.BARBERSHOP.JOINED`, `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`, `SUCCESS.BARBERSHOPS.RECOVERED`, `SUCCESS.CLIENT.CREATED`, `SUCCESS.CLIENT.PROFILE_RECOVERED`, `SUCCESS.CLIENT.PROFILE_UPDATED`, `SUCCESS.EMPLOYEE.STATUS_RETRIEVED`, `SUCCESS.EMPLOYEE_AGENDA.FETCHED`, `SUCCESS.EMPLOYEE_SERVICES.SYNCED`, `SUCCESS.LOGIN.AUTHENTICATED`, `SUCCESS.RESERVATION.CANCELLED`, `SUCCESS.RESERVATION.CREATED`, `SUCCESS.RESERVATION.UPDATED`, `SUCCESS.RESERVATIONS.RECOVERED`, `SUCCESS.SESSION.REFRESHED`, `SUCCESS.TOKEN.REGISTERED`.
+
+## 14. Inconsistencias y límites visibles en el código
+
+Hallazgos comparando archivos; no afirman condiciones de producción no comprobadas.
+
+1. **Push token:** validator declara `pushTokenData.push_token`/`device_type`, controller consume `token`/`deviceType`, DTO también usa camelCase. Además el shape interno se pasa como objeto plano a `z.object`, no como `z.object({...})` anidado.
+2. **Alias agenda:** `get_employee_schedule.model.ts` incluye reserva con alias `client` y `service`; asociaciones usan `Client` y `ServiceDetails`.
+3. **Router de negocio no montado:** business.public.routes y create_business_admin existen, pero `features.public.routes.ts` no los importa; no alcanza router principal. La feature create_barbershop y business private están vacías.
+4. **Cancelación no montada:** controller/service/model/validator existen, route 0 bytes y no está agregado a employees.private.routes.
+5. **Alta empleado:** crea User con rol Employee y tokens, no fila Employee; el link a barbería ocurre después.
+6. **Nomenclatura de alta empleado:** wrapper `create_client_data`, éxito `SUCCESS.CLIENT.CREATED`, error `ERROR.CREATE_CLIENT.INVALID_DATA`.
+7. **Origen alta admin:** router interno de negocio no instala `appOriginMiddleware`, al contrario de los agregadores públicos; además no está montado.
+8. **Clasificación de archivo inválido:** Multer fileFilter lanza Error ordinario `ERROR.MULTER.INVALID_FILE_TYPE` sin status; middleware global reconoce `MulterError` como 400, pero Error `ERROR.*` sin status como 500.
+9. **Alias `@/` de TypeScript:** usado por validator de admin; tsconfig define paths, pero los scripts no ejecutan `tsconfig-paths/register` ni `tsc-alias`. El código fuente no demuestra resolución/rewrite en build/start.
+10. **Orden de entorno Cloudinary:** `cloudinary.config()` corre al importar Multer; `app.ts` ejecuta `dotenv.config()` dentro de la función. La configuración de Cloudinary puede evaluarse antes de esa llamada según el orden de imports. `db-config.ts` también carga dotenv al importar.
+11. **Puerto:** `index.ts` siempre pasa `Number(PORT)`; ausente se vuelve NaN en vez del default 3000 declarado por app.
+12. **Cron arranca independientemente:** `app()` devuelve Promise que `index.ts` no espera; timeout inicia cron aunque conexión/listen siga pendiente.
+13. **Ventana cron:** log habla de pendientes “hoy”, búsqueda cubre 600 días previos; cron no fija timezone explícita.
+14. **Validación estado/reserva:** empleado se valida como string, con comentario de cambiar a UUID; `updateReservation` admite cualquier entero positivo para status, mientras query de cliente restringe 1–4. El código asigna 1 al crear, 2 al completar y 4 al cancelar; no asigna significado a 3.
+15. **PATCH perfil no parcial:** validator exige name/lastName/phone/email aunque método sea PATCH.
+16. **Servicio de barbería:** model usa `employee!` antes de devolver; si no existe puede fallar antes del control `if (!rawServices)` en service. Array vacío es truthy y tampoco activaría ese control.
+17. **Sync sin transacción:** borra relaciones employee-service y después bulk-inserta, sin transacción compartida.
+18. **Link sin transacción:** crea vínculo Employee y luego actualiza private code en llamadas separadas.
+19. **Avatar PATCH:** upload ocurre antes de validator; validator de update responde directamente en error sin limpiar `req.file`. La limpieza está en service cuando éste se ejecuta y falla.
+20. **Solapamiento concurrente:** `createReservation` consulta/valida antes de iniciar transacción de escritura; no se observa lock ni constraint de slots en ese flujo.
+21. **Refresh:** `findActiveTokensByDevice` filtra por dispositivo/expiración, compara hashes en aplicación y luego resuelve usuario; no usa origen en service.
+22. **Rutas y mensajes heterogéneos:** `getBarbershopProfile` es POST; varios mensajes de employee reutilizan etiquetas `RESERVATIONS` o `CLIENT`. El bloque comentado `API_ROUTES` en router no es contrato actual y contiene coma faltante visible.
+23. **Health check:** `GET /` devuelve headers completos de la petición en `result.Headers`, sin auth/origen.
+24. **Logging de refresh:** controller registra el `refresh_token` completo en consola.
+25. **Estados/tablas:** se declara modelo Status pero no hay seed/catálogo visible aquí que documente etiquetas; las reglas de negocio usan IDs numéricos.
+
+## 15. Comandos de uso
+
+Desde `C:\Users\USUARIO\Desktop\Proyecto-Agora\backend`:
+
+```powershell
+npm install
+npm run dev
+npm run build
+npm start
+```
+
+`npm ci` está disponible para instalación desde `package-lock.json`. Desarrollo ejecuta `src/index.ts`; build compila con `tsc` a `dist`; `npm start` requiere el build previo y entorno configurado. No hay comando de test/lint en `package.json`.
+
+Variables requeridas por referencias de código: `PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `JWT_SECRET`, `CLOUD_NAME`, `API_KEY`, `API_SECRET`. No se incluyen valores ni credenciales.
+

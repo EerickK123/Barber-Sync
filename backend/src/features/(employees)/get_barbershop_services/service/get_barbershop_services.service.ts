@@ -11,7 +11,8 @@ export const getBarbershopServicesListService = async (
     throwErrorHelper("ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE", 404);
   }
 
-  const processedServices = rawServices.map((service: any) => ({
+  const services = rawServices as any[];
+  const processedServices = services.map((service: any) => ({
     id: service.get("sxb_id") as number,
     name: service.get("sxb_service_name") as string,
   }));

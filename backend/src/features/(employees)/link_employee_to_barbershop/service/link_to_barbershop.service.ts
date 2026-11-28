@@ -4,6 +4,7 @@ import {
   linkEmployeeToBarbershop,
 } from "../model/link_to_barbershop.model";
 import { throwErrorHelper } from "../../../../global/helpers";
+import { db_pool } from "../../../../global/db/config/db-config";
 
 
 export const joinEmployeeByPrivateCodeService = async (
@@ -15,12 +16,26 @@ export const joinEmployeeByPrivateCodeService = async (
   const barbershop = await findBarbershopById(barbershop_id);
   if (!barbershop) throwErrorHelper("ERROR.BARBERSHOP.NOT_FOUND", 404);
 
-  const created = await linkEmployeeToBarbershop(barbershop_id, employee_uuid);
-  if (!created) throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
+  const transaction = await db_pool.transaction();
 
-  await rotatePrivateCode(barbershop_id);
+  try {
+    const created = await linkEmployeeToBarbershop(
+      barbershop_id,
+      employee_uuid,
+      transaction,
+    );
+    if (!created) {
+      await transaction.rollback();
+      throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
+    }
 
-  return created;
+    await rotatePrivateCode(barbershop_id, transaction);
+    await transaction.commit();
+    return created;
+  } catch (error) {
+    await transaction.rollback().catch(() => undefined);
+    throw error;
+  }
 };
 
 const generatePrivateCode = (barbershopId: number): string => {
@@ -50,7 +65,7 @@ const generatePrivateCode = (barbershopId: number): string => {
   return `${randomLetter}-${numberBlock}-${alphaNumericBlock}-${mixedBlock}-C${barbershopId}`;
 };
 
-const rotatePrivateCode = async (id: number) => {
+const rotatePrivateCode = async (id: number, transaction: any) => {
   const newCode = generatePrivateCode(id);
-  await updateBarbershopPrivateCode(id, newCode);
+  await updateBarbershopPrivateCode(id, newCode, transaction);
 };

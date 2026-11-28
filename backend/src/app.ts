@@ -27,7 +27,8 @@ export const app = async (port: number = 3000) => {
     const testResponse: ApiResponse<any> = {
       success: true,
       result: {
-        Headers: req.headers,
+        service: "backend",
+        status: "online",
       },
       message: "backend en linea",
     };

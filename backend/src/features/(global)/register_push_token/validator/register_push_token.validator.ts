@@ -9,10 +9,10 @@ export const registerPushTokenValidator = (
   next: NextFunction,
 ) => {
   const schema = z.object({
-    pushTokenData: {
+    pushTokenData: z.object({
       push_token: z.string().min(1),
       device_type: z.enum(DeviceType),
-    },
+    }),
   });
 
   const result = schema.safeParse(req.body);

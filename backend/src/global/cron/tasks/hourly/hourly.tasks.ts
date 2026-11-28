@@ -9,7 +9,7 @@ export const checkExpiredReservationsTask = async (): Promise<void> => {
     where: {
       reservation_status: 1,
       reservation_datetime: {
-        [Op.between]: [now.subtract(600, "day").toDate(), now.toDate()],
+        [Op.lte]: now.toDate(),
       },
     },
   });

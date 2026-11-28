@@ -3,6 +3,9 @@ import { v2 as cloudinary } from "cloudinary";
 import { CloudinaryStorage } from "multer-storage-cloudinary";
 import path from "path";
 import { Request } from "express";
+import dotenv from "dotenv";
+
+dotenv.config();
 
 cloudinary.config({
   cloud_name: process.env.CLOUD_NAME,
@@ -66,7 +69,12 @@ const fileFilter = (
   const mimetype = ALLOWED_MIME_TYPES.test(file.mimetype);
 
   if (!extname || !mimetype) {
-    return cb(new Error("ERROR.MULTER.INVALID_FILE_TYPE"));
+    const error = new Error("ERROR.MULTER.INVALID_FILE_TYPE") as
+      & Error
+      & { name: string; status: number };
+    error.name = "MulterError";
+    error.status = 400;
+    return cb(error);
   }
 
   cb(null, true);

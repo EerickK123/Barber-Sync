@@ -8,6 +8,8 @@ export const getBarbershopServicesByEmployeeUuid = async (
     attributes: ["employee_barbershop"],
   });
 
+  if (!employee) return null;
+
   const barbershopId = employee!.get("employee_barbershop") as number;
 
   const services = await ServiceByBarbershop.findAll({

@@ -69,7 +69,16 @@ export const refreshSessionService = async (
   const newTokenHash = await hashRefreshToken(newRefreshToken);
   const newExpiresAtStr = Dayjs().add(30, "day").format("YYYY-MM-DD HH:mm");
 
-  await updateTokenById(matchedToken!.rt_id, newTokenHash, newExpiresAtStr);
+  const [updatedCount] = await updateTokenById(
+    matchedToken!.rt_id,
+    matchedToken!.rt_token,
+    newTokenHash,
+    newExpiresAtStr,
+  );
+
+  if (updatedCount < 1) {
+    throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
+  }
 
   const secretKey = process.env.JWT_SECRET;
   if (!secretKey) {

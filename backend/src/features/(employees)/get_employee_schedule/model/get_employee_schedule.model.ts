@@ -42,7 +42,7 @@ export const findEmployeeAgenda = async ({
     include: [
       {
         model: User,
-        as: "client",
+        as: "Client",
         attributes: [
           "uuid",
           "user_name",
@@ -53,7 +53,7 @@ export const findEmployeeAgenda = async ({
       },
       {
         model: ServiceByBarbershop,
-        as: "service",
+        as: "ServiceDetails",
         attributes: [
           "sxb_id",
           "sxb_service_name",

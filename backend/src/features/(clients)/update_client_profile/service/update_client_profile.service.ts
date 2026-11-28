@@ -15,10 +15,10 @@ export const updateClientProfileService = async (
   const info = profileData.profile_info;
 
   const dbPayload: Record<string, any> = {
-    user_name: info.name,
-    user_lastname: info.lastName,
-    user_email: info.email,
-    user_phone: info.phone,
+    ...(info.name !== undefined ? { user_name: info.name } : {}),
+    ...(info.lastName !== undefined ? { user_lastname: info.lastName } : {}),
+    ...(info.email !== undefined ? { user_email: info.email } : {}),
+    ...(info.phone !== undefined ? { user_phone: info.phone } : {}),
   };
 
   // 1. Obtenemos la info del usuario a través del Model (Separación de responsabilidades)
