@@ -9,6 +9,7 @@ import { AppOrigin, UserRole } from "../../../../global/types/global-types";
 import { insertAdmin } from "../model/create_business_admin.model";
 import { createAdminDTO } from "../types/create_business_admin.types";
 import { v4 as uuidv4 } from "uuid";
+import { db_pool } from "../../../../global/db/config/db-config";
 
 export const createAdminService = async (
   createAdminData: createAdminDTO,
@@ -35,14 +36,25 @@ export const createAdminService = async (
     user_phone,
   } as createUserDTO;
 
-  const newUser = await createUserService(insertData, file);
-  const userUuid = newUser.getDataValue("uuid");
+  const transaction = await db_pool.transaction();
+  try {
+    const newUser = await createUserService(insertData, file, transaction);
+    const userUuid = newUser.getDataValue("uuid");
 
-  if (!userUuid) {
-    throwErrorHelper("ERROR.ADMIN.USER_UUID_NOT_FOUND", 500);
+    if (!userUuid) {
+      throwErrorHelper("ERROR.ADMIN.USER_UUID_NOT_FOUND", 500);
+    }
+
+    await insertAdmin(userUuid, admin_phone_alt, transaction);
+    await transaction.commit();
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error("No se pudo revertir el registro del admin:", rollbackError);
+    }
+    throw error;
   }
-
-  await insertAdmin(userUuid, admin_phone_alt);
 
   const credentials: authDTO = {
     email: user_email,

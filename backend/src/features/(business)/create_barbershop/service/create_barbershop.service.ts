@@ -1,7 +1,10 @@
-import crypto from "crypto";
 import { v2 as cloudinary } from "cloudinary";
 import { db_pool } from "../../../../global/db/config/db-config";
-import { throwErrorHelper } from "../../../../global/helpers";
+import {
+  generateBarbershopPrivateCode,
+  generateBarbershopPublicCode,
+  throwErrorHelper,
+} from "../../../../global/helpers";
 import { BarbershopAttributes } from "../../../../global/db/model/tables/barbershop/types/barbershop.types";
 import {
   findAdminIdByUserUuid,
@@ -13,9 +16,6 @@ import {
 } from "../types/create_barbershop.types";
 
 const CODE_GENERATION_ATTEMPTS = 5;
-const PUBLIC_CODE_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const PRIVATE_CODE_LETTERS = "ABDEFGHIJKLMNOPQRSTUVWXYZ";
-const PRIVATE_CODE_ALPHANUMERICS = "0123456789ABDEFGHIJKLMNOPQRSTUVWXYZ";
 
 export const createBarbershopService = async (
   adminUserUuid: string,
@@ -35,8 +35,8 @@ export const createBarbershopService = async (
         barbershop_admin: adminId,
         barbershop_name: data.barbershop_name,
         barbershop_phone: data.barbershop_phone,
-        barbershop_code: generatePublicCode(),
-        barbershop_private_code: generatePrivateCode(0),
+        barbershop_code: generateBarbershopPublicCode(),
+        barbershop_private_code: generateBarbershopPrivateCode(0),
         barbershop_address: data.barbershop_address,
         barbershop_description: data.barbershop_description ?? null,
         barbershop_profile_url: profileUrl,
@@ -45,7 +45,7 @@ export const createBarbershopService = async (
 
       const barbershop = await insertBarbershop(barbershopData, transaction);
       const barbershopId = barbershop.getDataValue("barbershop_id") as number;
-      const privateCode = generatePrivateCode(barbershopId);
+      const privateCode = generateBarbershopPrivateCode(barbershopId);
       await barbershop.update(
         { barbershop_private_code: privateCode },
         { transaction },
@@ -74,30 +74,6 @@ export const createBarbershopService = async (
 
   return throwErrorHelper("ERROR.BARBERSHOP.CODE_GENERATION_FAILED", 503);
 };
-
-const generatePublicCode = (): string => {
-  const letters = Array.from({ length: 3 }, () =>
-    randomCharacter(PUBLIC_CODE_LETTERS),
-  ).join("");
-  const digits = crypto.randomInt(0, 1000).toString().padStart(3, "0");
-  return `${letters}-${digits}`;
-};
-
-const generatePrivateCode = (barbershopId: number): string => {
-  const firstLetter = randomCharacter(PRIVATE_CODE_LETTERS);
-  const numberBlock = crypto.randomInt(0, 1000).toString().padStart(3, "0");
-  const alphaNumericBlock = Array.from({ length: 3 }, () =>
-    randomCharacter(PRIVATE_CODE_ALPHANUMERICS),
-  ).join("");
-  const mixedBlock = `${crypto.randomInt(0, 10)}${randomCharacter(
-    PRIVATE_CODE_ALPHANUMERICS,
-  )}${randomCharacter(PRIVATE_CODE_LETTERS)}`;
-
-  return `${firstLetter}-${numberBlock}-${alphaNumericBlock}-${mixedBlock}-C${barbershopId}`;
-};
-
-const randomCharacter = (characters: string): string =>
-  characters.charAt(crypto.randomInt(0, characters.length));
 
 const isUniqueConstraintError = (error: unknown): boolean =>
   typeof error === "object" &&

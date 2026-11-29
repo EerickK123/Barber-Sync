@@ -4,7 +4,7 @@ export interface IUpdateReservationData {
   reservation_employee?: string;
   reservation_service?: number;
   reservation_datetime?: string;
-  reservation_status?: number;
+  reservation_status?: 3;
 }
 
 export interface IUpdateTargets {

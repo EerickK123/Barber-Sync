@@ -1,7 +1,5 @@
 # Documentación técnica del backend de Proyecto Ágora
 
-**Repositorio inspeccionado:** `C:\Users\USUARIO\Desktop\Proyecto-Agora\backend`  
-**Documento:** `C:\Users\USUARIO\.copilot\session-state\394ac6ff-d902-4b14-bdbd-68014cbaf4fd\files\BACKEND_TECHNICAL_DOCUMENTATION.md`  
 **Alcance:** código TypeScript de `src`, configuración de `package.json`/`tsconfig.json` y nombres de variables de entorno. No se leyó `node_modules` ni se inspeccionaron valores de secretos de `.env`. Describe el código; las relaciones inferidas no certifican el esquema físico desplegado.
 
 ## Índice
@@ -151,12 +149,12 @@ En las rutas públicas debe enviarse `x-app-origin` según grupo. En las privada
 | `POST /api/public/employees/register` | `x-business-app`; UA opcional; opcional multipart `user_avatar` | Mismos campos base; el código reconoce wrapper `create_client_data`. | 201; `result.tokens`; `SUCCESS.CLIENT.CREATED`. | Público, origen negocio; crea User Employee, no perfil Employee. |
 | `POST /api/private/clients/getBarbershopProfile` | Bearer; `x-client-app` | JSON `{barbershop_code:"AAA-000"}`, regex `^[A-Z]{3}-[0-9]{3}$`. | 200; `result.data={barbershop_info,calendar,services,employees}`; `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`. | Privado client (3). |
 | `GET /api/private/clients/getClientProfile` | Bearer; `x-client-app` | Sin body/query/params | 200; `result.profile={name,lastName,email,avatar,phone}`; `SUCCESS.CLIENT.PROFILE_RECOVERED`. | Privado client (3). |
-| `POST /api/private/clients/createReservation` | Bearer; `x-client-app` | JSON `reservation_info`: barbería y servicio enteros positivos, empleado string, `reservation_datetime` con forma `YYYY-MM-DD HH:mm`. | 200; `result.isCreated` boolean; `SUCCESS.RESERVATION.CREATED`. Hora de pared Bogotá. | Privado client (3). |
+| `POST /api/private/clients/createReservation` | Bearer; `x-client-app` | JSON `reservation_info`: barbería y servicio enteros positivos, empleado string, `reservation_datetime` con forma `YYYY-MM-DD HH:mm`. | 201; `result.isCreated` boolean; `SUCCESS.RESERVATION.CREATED`. Hora de pared Bogotá. | Privado client (3). |
 | `GET /api/private/clients/getBarbershops` | Bearer; `x-client-app` | Sin body/query/params | 200; `result.barbershops` array; `SUCCESS.BARBERSHOPS.RECOVERED`. | Privado client (3). |
 | `GET /api/private/clients/getClientReservations` | Bearer; `x-client-app` | Query opcional `status_id` (1–4), `page`, `limit` (dígitos); defaults efectivos 1/1/20. | 200; `result={reservations:[...],pagination:{total_items,total_pages,current_page,limit}}`; `SUCCESS.RESERVATIONS.RECOVERED`. | Privado client (3). |
 | `POST /api/private/clients/joinBarbershop` | Bearer; `x-client-app` | JSON `{barbershop_code:"AAA-000"}` | 200; `result.joined` boolean; `SUCCESS.BARBERSHOP.JOINED`. | Privado client (3). |
 | `PATCH /api/private/clients/updateClientProfile` | Bearer; `x-client-app`; opcional multipart `user_avatar` | `data` JSON/objeto, wrapper `update-profile`, dentro `profile_info` con `name,lastName,phone,email` obligatorios; `currentPassword,newPassword` opcionales, pero ambos juntos. | 200; `result.updated` boolean; `SUCCESS.CLIENT.PROFILE_UPDATED`. | Privado client (3). |
-| `PATCH /api/private/clients/updateReservation` | Bearer; `x-client-app` | JSON `reservation_info`: `reservation_id` positivo obligatorio; al menos otro campo opcional: `reservation_barbershop`, `reservation_datetime`, `reservation_employee`, `reservation_service`, `reservation_status`. | 200; `result.isUpdated` boolean; `SUCCESS.RESERVATION.UPDATED`. | Privado client (3), reserva buscada por uuid autenticado. |
+| `PATCH /api/private/clients/updateReservation` | Bearer; `x-client-app` | JSON `reservation_info`: `reservation_id` positivo obligatorio; al menos otro campo opcional: `reservation_barbershop`, `reservation_datetime`, `reservation_employee`, `reservation_service`; si se envía `reservation_status`, debe ser `3`. | 200; `result.isUpdated` boolean; `SUCCESS.RESERVATION.UPDATED`; 409 `ERROR.RESERVATION.NOT_MODIFIABLE` si la reserva ya no está pendiente. | Privado client (3), reserva buscada por uuid autenticado. |
 | `POST /api/private/employees/linkEmployeeToBarbershop` | Bearer; `x-business-app` | JSON `{barbershop_private_code:string}`; regex `^[ABD-Z]-\d{3}-[0-9ABD-Z]{3}-\d[0-9ABD-Z][ABD-Z]-C\d+$`. | 200; `result.joined` boolean; `SUCCESS.BARBERSHOP.JOINED`. | Privado Employee (2). |
 | `GET /api/private/employees/getBarbershopServices` | Bearer; `x-business-app` | Sin body/query/params | 200; `result.barbershop_services=[{id,name}]`; mensaje actual `SUCCESS.RESERVATIONS.RECOVERED`. | Privado Employee (2). |
 | `POST /api/private/employees/syncEmployeeServices` | Bearer; `x-business-app` | JSON `{service_ids:number[]}`; no vacío, positivos (no exige enteros). | 200; `result.Services_sync` boolean; `SUCCESS.EMPLOYEE_SERVICES.SYNCED`. | Privado Employee (2). |
@@ -164,7 +162,7 @@ En las rutas públicas debe enviarse `x-app-origin` según grupo. En las privada
 | `GET /api/private/employees/getEmployeeSchedule` | Bearer; `x-business-app` | Query opcional fechas `YYYY-MM-DD`, `status` 1–4, `page`/`limit` enteros ≥1. Defaults status 1/page 1/limit 20. | 200; `result={reservations,pagination}`; reservas con datetime, slots, statusId, client/service; `SUCCESS.EMPLOYEE_AGENDA.FETCHED`. | Privado Employee (2). |
 | `POST /api/private/notifications/registerPushToken` | Bearer; origen cualquiera de los tres | Validator declara `pushTokenData.push_token` + `device_type`; controller consume `pushTokenData.token` + `deviceType`. | Si pasa, 200; `result:{}`; `SUCCESS.TOKEN.REGISTERED`. | Privado, sin rol restringido por este router. |
 
-**Shapes de salida:** el perfil de barbería incluye datos básicos, galería, calendario de 21 días, servicios, empleados y skills; el calendario etiqueta reservas propias y sólo para ellas agrega `service_info`. Reservas de cliente contienen fecha local, estado, barbería/servicio/empleado y paginación. Agenda de empleado transforma cliente y servicio. Auth devuelve access JWT de 1h y refresh token rotatorio persistido como hash bcrypt con vencimiento calculado a 30 días.
+**Shapes de salida:** el perfil de barbería incluye datos básicos, galería, calendario de 21 días, servicios, empleados y skills; el calendario etiqueta reservas propias y sólo para ellas agrega `service_info`. Reservas de cliente contienen fecha local, estado, barbería/servicio/empleado y paginación. Agenda de empleado transforma cliente y servicio. Auth devuelve access JWT de 1h y refresh token rotatorio como `<rt_id>.<secret>`; la BD guarda SHA-256 del secreto y su expiración es de 30 días.
 
 ## 8. Inventario y explicación de features
 
@@ -176,14 +174,14 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 - `auth.route.ts`: `POST /login`.
 - `validator/auth.validator.ts`: valida email y password de 6–128.
 - `controller/auth.controller.ts`: lee email/password, origen y User-Agent; devuelve tokens.
-- `service/auth.service.ts`: consulta usuario, aplica mapa origen/rol, compara bcrypt, genera JWT y persiste refresh.
+- `service/auth.service.ts`: calcula una vez al cargar el módulo un hash falso bcrypt de costo 12; compara la contraseña real o el hash falso antes de validar el mapa origen/rol, luego genera JWT y persiste refresh.
 - `model/auth.model.ts`: `User.findOne` por `user_email`.
 - `types/auth.types.ts`: `authDTO` con email/password.
 
 #### `refresh_session`
-- Route `POST /refresh`; validator exige refresh token no vacío; controller extrae token/UA, lo registra en consola y responde.
-- Service genera 64 bytes aleatorios hex, hash bcrypt factor 12, consulta hashes vigentes por device, compara, rota refresh y firma JWT 1h; vigencia refresh 30 días.
-- Model consulta tokens activos, obtiene usuario, actualiza token o upsert por usuario/device.
+- Route `POST /refresh`; validator exige refresh token no vacío; controller extrae token/UA y responde.
+- Service emite un secreto aleatorio de 32 bytes, persiste su hash SHA-256, consulta por `rt_id`, valida expiración y compara el hash con `timingSafeEqual`; rota el secreto y firma JWT 1h. Vigencia refresh: 30 días.
+- Model consulta token activo por id, obtiene usuario, hace compare-and-replace del hash durante la rotación o upsert por usuario/device en el login.
 - Types: DTO/respuesta y estructuras de token/usuario.
 
 #### `register_push_token`
@@ -197,8 +195,8 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 - `index.ts` exporta schema/service/DTO.
 - `schema/create_user.schema.ts`: nombre/apellido trim 2–128, email, password 6–128, teléfono 7–15 con dígitos/`+`.
 - `types/create_user.types.ts`: datos `user_*`, rol, uuid opcional, avatar.
-- Service genera UUID, hash bcrypt 12, obtiene URL de `file.path`, rechaza email existente.
-- Model hace `User.findOrCreate` por email. Sin route/controller; compartido por altas client/employee/admin.
+- Service genera UUID, hash bcrypt 12, obtiene URL de `file.path`, rechaza email existente y acepta una transacción opcional.
+- Model hace `User.findOrCreate` por email con transacción opcional. Sin route/controller; compartido por altas client/employee/admin.
 
 ### `(clients)`
 
@@ -206,15 +204,15 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 
 | Feature | Controller / service | Model, validator, types y route |
 |---|---|---|
-| `create_client` | Controller extrae JSON multipart/wrapper, origen/UA/avatar, responde tokens y limpia Cloudinary ante error. Service crea User rol client, fila Client y autentica. | Model `insertClient(uuid)`; validator aplica schema común y limpia archivo en error; types reutilizados de create_user; route POST `/` con Multer `user_avatar`. |
+| `create_client` | Controller extrae JSON multipart/wrapper, origen/UA/avatar, responde tokens y limpia Cloudinary ante error. Service crea User rol client y fila Client en una transacción, luego autentica. | Model `insertClient(uuid, transaction)`; validator aplica schema común y limpia archivo en error; types reutilizados de create_user; route POST `/` con Multer `user_avatar`. |
 | `client_profile` | Controller toma uuid JWT; service da 404 si falta y mapea name/lastName/email/avatar/phone. | Model consulta User por uuid y atributos perfil; types de respuesta persistida/salida; sin validator; GET `/`. |
 | `get_barbershops_by_client` | Controller uuid→lista; service pasa llamada. | Model barberías activas relacionadas por BarbershopByClient; sin validator/types propios; GET `/`. |
 | `barbershop_profile` | Controller body code + uuid; service arma perfil, servicios, staff y calendario 21 días desde lunes Bogotá; separa reservas propias. | Model eager-load barbería activa, Schedule, Gallery, servicios, Employee activo, skills y reservas status 1 del rango; validator regex AAA-000; types ORM/output; POST `/`. |
-| `create_reservation` | Controller lee `reservation_info`; service valida fecha Bogotá, slots de 5 min, horario, existencia, employee-service y solapamiento; transacción inserta. | Model busca reservas/horario/servicio/empleado/barbería y relación de servicio; validator body Zod; types `ICreateReservationData`; POST `/`. |
+| `create_reservation` | Controller lee `reservation_info`; service abre transacción, bloquea la fila del empleado, valida fecha Bogotá, slots de 5 min, horario, existencia, employee-service y solapamiento, e inserta dentro de la misma transacción. | Model bloquea el empleado antes de leer reservas y carga horario/servicio/barbería y relación de servicio dentro de la transacción; validator body Zod; types `ICreateReservationData`; POST `/`. |
 | `get_client_reservations` | Controller parsea query y defaults; service status default 1, orden ASC para status 1 y DESC en otros, paginación/map output. | Model `findAndCountAll` y relaciones Status/Barbershop/Service/Employee/User; validator status 1–4 y page/limit dígitos; types response/filtros; GET `/`. |
 | `join_barbershop` | Controller UUID/code; service traduce no encontrada a 404 y repetida a 409. | Model busca barbería y `findOrCreate` BXC; validator regex AAA-000; DTO con code y uuid; POST `/`. |
 | `update_client_profile` | Controller extrae uuid/data `update-profile`; service valida password actual, hash nuevo, actualiza avatar y borra Cloudinary anterior; limpia nuevo avatar al fallar service. | Model busca/actualiza User; validator requiere todos los campos base y ambas contraseñas juntas; types `profile_info`; PATCH `/` con Multer avatar. |
-| `update_reservations` | Controller uuid + `reservation_info`; service valida pertenencia, normaliza valores y si reprograma verifica barbería/staff/servicio/horario/solapes, luego transacción. | Model carga reserva por id+cliente, carga datos de validación y actualiza; validator id más al menos otro campo; types input/targets/payload; PATCH `/`. |
+| `update_reservations` | Controller uuid + `reservation_info`; service bloquea la reserva dentro de una transacción, permite cancelar sólo con status 3 mientras está pendiente y reprograma con lock del empleado y validación de solapes. | Model carga/bloquea reserva por id+cliente, bloquea el empleado destino y carga validación dentro de la transacción; validator permite status literal 3; reservas no pendientes responden 409 `ERROR.RESERVATION.NOT_MODIFIABLE`; PATCH `/`. |
 
 ### `(employees)`
 
@@ -223,7 +221,7 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 | Feature | Controller / service | Model, validator, types y route |
 |---|---|---|
 | `create_employee` | Controller extrae data/avatar y emite tokens; service crea User rol Employee y ejecuta auth; no crea Employee profile. | Usa `create_user`; validator reutiliza schema y wrapper `create_client_data`; no tipos/model propios; POST `/` con Multer. |
-| `link_employee_to_barbershop` | Controller UUID + código; service extrae barbería desde sufijo `-C`, valida, enlaza Employee y rota código privado. | Model lee Barbería, crea Employee y actualiza código; validator regex privada; sin types propios; POST `/`. |
+| `link_employee_to_barbershop` | Controller UUID + código; service extrae barbería desde sufijo `-C`, valida, enlaza Employee y rota el código privado con generador compartido basado en `crypto.randomInt`. | Model lee Barbería, crea Employee y actualiza código; validator regex privada; sin types propios; POST `/`. |
 | `get_barbershop_services` | Controller obtiene UUID; service proyecta `{id,name}`. | Model localiza empleado activo y servicios de barbería; types `IBarbershopService`/`IServiceOutput`; sin validator; GET `/`. |
 | `sync_employee_services` | Controller recibe `service_ids`; service valida pertenencia a barbería y sincroniza. | Model obtiene empleado, cuenta IDs válidos, borra anteriores y bulk-create; validator array no vacío de positivos; sin types propios; POST `/`. |
 | `onboarding_status` | Controller UUID; service calcula `barbershopJoined` y `syncServices`. | Model busca empleado activo y cuenta skills; no validator/types. El service está en `service/onboarding_status.model.ts`; GET `/`. |
@@ -232,7 +230,7 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 
 ### `(business)`
 
-- `create_business_admin`: subrouter interno declara POST `/` (avatar+validator+controller); `business.public.routes.ts` lo monta en `/register`. Controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User rol BusinessAdmin, fila Admin y auth; model inserta Admin; types extienden createUserDTO. El router `business.public.routes.ts` no se monta desde `features.public.routes.ts`; no llega al router principal.
+- `create_business_admin`: subrouter interno declara POST `/` (avatar+validator+controller); `business.public.routes.ts` lo monta en `/register`. Controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User rol BusinessAdmin y fila Admin en una transacción, luego autentica; model inserta Admin; types extienden createUserDTO. El router `business.public.routes.ts` no se monta desde `features.public.routes.ts`; no llega al router principal.
 - `create_barbershop`: route, controller, model, service, types y validator son archivos vacíos.
 - `business.private.routes.ts`: vacío y no importado en el árbol principal.
 
@@ -341,7 +339,7 @@ Literales únicos de `src`; algunos pertenecen a features no montadas/incompleta
 - **Barbería / empleado / servicio:** `ERROR.BARBERSHOP.ALREADY_JOINED`, `ERROR.BARBERSHOP.CLOSED_DAY`, `ERROR.BARBERSHOP.NOT_FOUND`, `ERROR.BARBERSHOP_PROFILE.INVALID_DATA`, `ERROR.EMPLOYEE.ALREADY_LINKED`, `ERROR.EMPLOYEE.NOT_FOUND`, `ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE`, `ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE`, `ERROR.EMPLOYEE_AGENDA.INVALID_DATA`, `ERROR.JOIN_BARBERSHOP.INVALID_DATA`, `ERROR.SERVICE.INVALID_DURATION`, `ERROR.SERVICE.NOT_FOUND`, `ERROR.SERVICES.INVALID_FOR_BARBERSHOP`, `ERROR.SYNC_SERVICES.INVALID_DATA`.
 - **DB / HTTP / archivos:** `ERROR.DATABASE.CONNECTION_LOST`, `ERROR.DATABASE.DUPLICATE_ENTRY`, `ERROR.DATABASE.VALIDATION_FAILED`, `ERROR.INTERNAL_SERVER`, `ERROR.MULTER.INVALID_FILE`, `ERROR.MULTER.INVALID_FILE_TYPE`, `ERROR.REQUEST.INVALID`.
 - **Push token:** `ERROR.PUSH_TOKEN.INVALID_DATA`.
-- **Reservas:** `ERROR.RESERVATION.BEFORE_OPENING`, `ERROR.RESERVATION.CANCELLATION_TIME_EXPIRED`, `ERROR.RESERVATION.INVALID_DATA`, `ERROR.RESERVATION.INVALID_DATE`, `ERROR.RESERVATION.INVALID_ID`, `ERROR.RESERVATION.INVALID_PAST_DATE`, `ERROR.RESERVATION.INVALID_SLOT_INTERVAL`, `ERROR.RESERVATION.NO_DATA_PROVIDED`, `ERROR.RESERVATION.NOT_FOUND_OR_NOT_PENDING`, `ERROR.RESERVATION.NOT_FOUND_OR_UNAUTHORIZED`, `ERROR.RESERVATION.OUT_OF_SCHEDULE_LIMITS`, `ERROR.RESERVATION.TIME_SLOT_OVERLAP`, `ERROR.RESERVATION.UNKNOWN_ERROR`, `ERROR.RESERVATION.UPDATE_FAILED`, `ERROR.RESERVATIONS.INVALID_QUERY_PARAMS`.
+- **Reservas:** `ERROR.RESERVATION.BEFORE_OPENING`, `ERROR.RESERVATION.CANCELLATION_TIME_EXPIRED`, `ERROR.RESERVATION.INVALID_DATA`, `ERROR.RESERVATION.INVALID_DATE`, `ERROR.RESERVATION.INVALID_ID`, `ERROR.RESERVATION.INVALID_PAST_DATE`, `ERROR.RESERVATION.INVALID_SLOT_INTERVAL`, `ERROR.RESERVATION.NO_DATA_PROVIDED`, `ERROR.RESERVATION.NOT_FOUND_OR_NOT_PENDING`, `ERROR.RESERVATION.NOT_FOUND_OR_UNAUTHORIZED`, `ERROR.RESERVATION.NOT_MODIFIABLE`, `ERROR.RESERVATION.OUT_OF_SCHEDULE_LIMITS`, `ERROR.RESERVATION.TIME_SLOT_OVERLAP`, `ERROR.RESERVATIONS.INVALID_QUERY_PARAMS`.
 
 ### Éxitos
 
@@ -364,18 +362,15 @@ Hallazgos comparando archivos; no afirman condiciones de producción no comproba
 11. **Puerto:** `index.ts` siempre pasa `Number(PORT)`; ausente se vuelve NaN en vez del default 3000 declarado por app.
 12. **Cron arranca independientemente:** `app()` devuelve Promise que `index.ts` no espera; timeout inicia cron aunque conexión/listen siga pendiente.
 13. **Ventana cron:** log habla de pendientes “hoy”, búsqueda cubre 600 días previos; cron no fija timezone explícita.
-14. **Validación estado/reserva:** empleado se valida como string, con comentario de cambiar a UUID; `updateReservation` admite cualquier entero positivo para status, mientras query de cliente restringe 1–4. El código asigna 1 al crear, 2 al completar y 4 al cancelar; no asigna significado a 3.
-15. **PATCH perfil no parcial:** validator exige name/lastName/phone/email aunque método sea PATCH.
-16. **Servicio de barbería:** model usa `employee!` antes de devolver; si no existe puede fallar antes del control `if (!rawServices)` en service. Array vacío es truthy y tampoco activaría ese control.
-17. **Sync sin transacción:** borra relaciones employee-service y después bulk-inserta, sin transacción compartida.
-18. **Link sin transacción:** crea vínculo Employee y luego actualiza private code en llamadas separadas.
-19. **Avatar PATCH:** upload ocurre antes de validator; validator de update responde directamente en error sin limpiar `req.file`. La limpieza está en service cuando éste se ejecuta y falla.
-20. **Solapamiento concurrente:** `createReservation` consulta/valida antes de iniciar transacción de escritura; no se observa lock ni constraint de slots en ese flujo.
-21. **Refresh:** `findActiveTokensByDevice` filtra por dispositivo/expiración, compara hashes en aplicación y luego resuelve usuario; no usa origen en service.
-22. **Rutas y mensajes heterogéneos:** `getBarbershopProfile` es POST; varios mensajes de employee reutilizan etiquetas `RESERVATIONS` o `CLIENT`. El bloque comentado `API_ROUTES` en router no es contrato actual y contiene coma faltante visible.
-23. **Health check:** `GET /` devuelve headers completos de la petición en `result.Headers`, sin auth/origen.
-24. **Logging de refresh:** controller registra el `refresh_token` completo en consola.
-25. **Estados/tablas:** se declara modelo Status pero no hay seed/catálogo visible aquí que documente etiquetas; las reglas de negocio usan IDs numéricos.
+14. **PATCH perfil no parcial:** validator exige name/lastName/phone/email aunque método sea PATCH.
+15. **Servicio de barbería:** model usa `employee!` antes de devolver; si no existe puede fallar antes del control `if (!rawServices)` en service. Array vacío es truthy y tampoco activaría ese control.
+16. **Sync sin transacción:** borra relaciones employee-service y después bulk-inserta, sin transacción compartida.
+17. **Vinculación por código:** el vínculo y la rotación del código usan una transacción; la barbería se bloquea y se compara el código vigente para rechazar códigos ya rotados.
+18. **Avatar PATCH:** upload ocurre antes de validator; validator de update responde directamente en error sin limpiar `req.file`. La limpieza está en service cuando éste se ejecuta y falla.
+19. **Constraint de slots:** altas y reprogramaciones bloquean la fila Employee y validan antes de escribir. `db/init.sql` define `uq_employee_slot` para empleado, instante y slot de inicio; la BD de desarrollo también lo confirmó mediante `SHOW INDEX FROM reservations`. La prueba de intervalos parciales verifica además el solapamiento que ese índice por sí solo no puede impedir.
+20. **Rutas y mensajes heterogéneos:** `getBarbershopProfile` es POST; varios mensajes de employee reutilizan etiquetas `RESERVATIONS` o `CLIENT`. El bloque comentado `API_ROUTES` en router no es contrato actual y contiene coma faltante visible.
+21. **Health check:** `GET /` devuelve headers completos de la petición en `result.Headers`, sin auth/origen.
+22. **Estados/tablas:** se declara modelo Status pero no hay seed/catálogo visible aquí que documente etiquetas; las reglas de negocio usan IDs numéricos.
 
 ## 15. Comandos de uso
 
@@ -388,7 +383,7 @@ npm run build
 npm start
 ```
 
-`npm ci` está disponible para instalación desde `package-lock.json`. Desarrollo ejecuta `src/index.ts`; build compila con `tsc` a `dist`; `npm start` requiere el build previo y entorno configurado. No hay comando de test/lint en `package.json`.
+`npm ci` está disponible para instalación desde `package-lock.json`. Desarrollo ejecuta `src/index.ts`; build compila con `tsc` a `dist`; `npm start` requiere el build previo y entorno configurado.
 
 Variables requeridas por referencias de código: `PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `JWT_SECRET`, `CLOUD_NAME`, `API_KEY`, `API_SECRET`. No se incluyen valores ni credenciales.
 

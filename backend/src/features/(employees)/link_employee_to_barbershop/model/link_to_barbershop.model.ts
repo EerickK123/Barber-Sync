@@ -2,8 +2,16 @@ import { Barbershop, Employee } from "../../../../global/db/model";
 import { Transaction } from "sequelize";
 
 
-export const findBarbershopById = async (id: number) => {
-  return await Barbershop.findByPk(id, { attributes: ["barbershop_id"] });
+export const findBarbershopById = async (
+  id: number,
+  transaction?: Transaction,
+) => {
+  return await Barbershop.findByPk(id, {
+    attributes: ["barbershop_id", "barbershop_private_code"],
+    ...(transaction
+      ? { transaction, lock: transaction.LOCK.UPDATE }
+      : {}),
+  });
 };
 
 export const updateBarbershopPrivateCode = async (

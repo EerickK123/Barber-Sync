@@ -2,15 +2,19 @@ import { Op } from "sequelize";
 import { RefreshToken, User } from "../../../../global/db/model";
 import { IRefreshTokenData, IUserDataForToken } from "../types/refresh_session.types";
 
-export const findActiveTokensByDevice = async (device: string, currentDatetimeStr: string): Promise<IRefreshTokenData[]> => {
-  return await RefreshToken.findAll({
+export const findActiveTokenById = async (
+  tokenId: number,
+  device: string,
+  currentDatetime: Date,
+): Promise<IRefreshTokenData | null> => {
+  return await RefreshToken.findOne({
     where: {
+      rt_id: tokenId,
       rt_device: device,
-      // La comparación de strings en formato YYYY-MM-DD HH:mm funciona perfectamente en MySQL
-      rt_expires_at: { [Op.gt]: currentDatetimeStr },
+      rt_expires_at: { [Op.gt]: currentDatetime },
     },
-    raw: true, // Crucial para retornar POJOs y no instancias de Sequelize
-  }) as unknown as IRefreshTokenData[];
+    raw: true,
+  }) as unknown as IRefreshTokenData | null;
 };
 
 export const findUserForToken = async (uuid: string): Promise<IUserDataForToken | null> => {
@@ -25,20 +29,14 @@ export const updateTokenById = async (
   tokenId: number,
   previousTokenHash: string,
   newTokenHash: string,
-  newExpiresAtStr: string,
+  newExpiresAt: Date,
 ) => {
-  const token = await RefreshToken.findOne({
-    where: { rt_id: tokenId, rt_token: previousTokenHash },
-  });
-
-  if (!token) return [0];
-
   return await RefreshToken.update(
     {
       rt_token: newTokenHash,
-      rt_expires_at: newExpiresAtStr,
+      rt_expires_at: newExpiresAt,
     },
-    { where: { rt_id: tokenId } }
+    { where: { rt_id: tokenId, rt_token: previousTokenHash } },
   );
 };
 
@@ -46,7 +44,7 @@ export const upsertRefreshToken = async (
   userUuid: string,
   device: string,
   tokenHash: string,
-  expiresAtStr: string,
+  expiresAt: Date,
 ) => {
   const existing = await RefreshToken.findOne({
     where: { rt_user: userUuid, rt_device: device },
@@ -55,7 +53,7 @@ export const upsertRefreshToken = async (
   if (existing) {
     return await existing.update({
       rt_token: tokenHash,
-      rt_expires_at: expiresAtStr,
+      rt_expires_at: expiresAt,
     });
   }
 
@@ -63,6 +61,6 @@ export const upsertRefreshToken = async (
     rt_user: userUuid,
     rt_token: tokenHash,
     rt_device: device,
-    rt_expires_at: expiresAtStr,
+    rt_expires_at: expiresAt,
   });
 };

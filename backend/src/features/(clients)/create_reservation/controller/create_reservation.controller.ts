@@ -12,7 +12,7 @@ export const createReservationController = async (
     const data = req.body.reservation_info;
     const reservation = await createReservationService(data, uuid);
 
-    res.status(200).json(
+    res.status(201).json(
       createResponseHelper(
         true,
         {

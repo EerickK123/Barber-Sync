@@ -4,10 +4,12 @@ import { findOrCreateUser } from "../model/create_user.model";
 import { throwErrorHelper } from "../../../../global/helpers";
 import { UserRole } from "../../../../global/types/global-types";
 import bcrypt from "bcrypt";
+import { Transaction } from "sequelize";
 
 export const createUserService = async (
   userData: createUserDTO,
   file?: Express.Multer.File,
+  transaction?: Transaction,
 ) => {
   // Si el servicio padre ya generó un UUID, lo usamos; de lo contrario, creamos uno nuevo
   const user_uuid = userData.uuid || uuidv4();
@@ -26,7 +28,7 @@ export const createUserService = async (
     user_avatar: avatarUrl,
   };
 
-  const [user, created] = await findOrCreateUser(data);
+  const [user, created] = await findOrCreateUser(data, transaction);
 
   if (!created) {
     throwErrorHelper("ERROR.CREATE_USER.EMAIL_ALREADY_EXISTS", 400);

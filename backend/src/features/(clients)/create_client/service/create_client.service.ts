@@ -9,6 +9,7 @@ import { AppOrigin } from "../../../../global/types/global-types";
 import { insertClient } from "../model/create_client.model";
 import { v4 as uuidv4 } from "uuid";
 import { UserRole } from "../../../../global/types/global-types";
+import { db_pool } from "../../../../global/db/config/db-config";
 export const createClientService = async (
   createClientData: createUserDTO,
   origin: AppOrigin,
@@ -28,14 +29,25 @@ export const createClientService = async (
     user_phone,
   } as createUserDTO;
 
-  const newUser = await createUserService(insertData, file);
-  const userUuid = newUser.getDataValue("uuid");
+  const transaction = await db_pool.transaction();
+  try {
+    const newUser = await createUserService(insertData, file, transaction);
+    const userUuid = newUser.getDataValue("uuid");
 
-  if (!userUuid) {
-    throwErrorHelper("ERROR.CLIENT.USER_UUID_NOT_FOUND", 500);
+    if (!userUuid) {
+      throwErrorHelper("ERROR.CLIENT.USER_UUID_NOT_FOUND", 500);
+    }
+
+    await insertClient(userUuid, transaction);
+    await transaction.commit();
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error("No se pudo revertir el registro del cliente:", rollbackError);
+    }
+    throw error;
   }
-
-  await insertClient(userUuid);
 
   const credentials: authDTO = {
     email: createClientData.user_email,

@@ -20,7 +20,7 @@ export const updateReservationValidator = (
         reservation_datetime:   z.string().regex(datetimeRegex).optional(),
         reservation_employee:   z.string().regex(uuidRegex).optional(),
         reservation_service:    z.number().int().positive().optional(),
-        reservation_status:     z.number().int().min(1).max(4).optional(),
+        reservation_status:     z.literal(3).optional(),
       }).refine(
         (val) => val.reservation_id !== undefined && Object.keys(val).length > 1,
         { message: "At least one field to update must be provided" }

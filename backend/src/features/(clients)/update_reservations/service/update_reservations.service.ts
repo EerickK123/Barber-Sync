@@ -1,6 +1,7 @@
 import Dayjs from "../../../../global/lib/dayjs";
 import { db_pool } from "../../../../global/db/config/db-config";
 import { throwErrorHelper } from "../../../../global/helpers";
+import { Transaction, UniqueConstraintError } from "sequelize";
 import {
   IUpdateReservationData,
   IUpdateTargets,
@@ -29,38 +30,76 @@ export const updateReservationService = async (
   data: IUpdateReservationData,
 ) => {
   const { reservation_id, ...updateFields } = data;
+  const transaction = await db_pool.transaction();
 
-  const existingReservation = await getExistingReservationModel(
-    reservation_id,
-    clientUuid,
-  );
+  try {
+    const existingReservation = await getExistingReservationModel(
+      reservation_id,
+      clientUuid,
+      transaction,
+    );
 
-  if (!existingReservation) {
-    throwErrorHelper("ERROR.RESERVATION.NOT_FOUND_OR_UNAUTHORIZED", 404);
+    if (!existingReservation) {
+      return throwErrorHelper(
+        "ERROR.RESERVATION.NOT_FOUND_OR_UNAUTHORIZED",
+        404,
+      );
+    }
+
+    const requiresRescheduling =
+      updateFields.reservation_barbershop !== undefined ||
+      updateFields.reservation_datetime !== undefined ||
+      updateFields.reservation_employee !== undefined ||
+      updateFields.reservation_service !== undefined;
+    const isCancellation = updateFields.reservation_status !== undefined;
+    if (isCancellation && updateFields.reservation_status !== 3) {
+      throwErrorHelper("ERROR.RESERVATION.INVALID_DATA", 400);
+    }
+
+    const currentStatus = existingReservation.getDataValue(
+      "reservation_status",
+    ) as number;
+
+    if (
+      (requiresRescheduling || isCancellation) &&
+      currentStatus !== 1
+    ) {
+      throwErrorHelper("ERROR.RESERVATION.NOT_MODIFIABLE", 409);
+    }
+
+    const dbPayload: IDBUpdatePayload = {};
+    if (updateFields.reservation_status !== undefined) {
+      dbPayload.reservation_status = updateFields.reservation_status;
+    }
+
+    if (requiresRescheduling) {
+      const targets = resolveUpdateTargets(existingReservation, data);
+
+      const schedulingPayload = await processRescheduling(
+        targets,
+        transaction,
+      );
+      Object.assign(dbPayload, schedulingPayload);
+    }
+
+    if (Object.keys(dbPayload).length === 0) {
+      throwErrorHelper("ERROR.RESERVATION.NO_DATA_PROVIDED", 400);
+    }
+
+    const isUpdated = await updateReservationModel(
+      reservation_id,
+      dbPayload,
+      transaction,
+    );
+    await transaction.commit();
+    return isUpdated;
+  } catch (error) {
+    await rollbackPreservingError(transaction);
+    if (isEmployeeSlotConstraintError(error)) {
+      throwErrorHelper("ERROR.RESERVATION.TIME_SLOT_OVERLAP", 409);
+    }
+    throw error;
   }
-
-  const dbPayload: IDBUpdatePayload = {};
-  if (updateFields.reservation_status !== undefined) {
-    dbPayload.reservation_status = updateFields.reservation_status;
-  }
-
-  const requiresRescheduling =
-    updateFields.reservation_datetime ||
-    updateFields.reservation_employee ||
-    updateFields.reservation_service;
-
-  if (requiresRescheduling) {
-    const targets = resolveUpdateTargets(existingReservation, data);
-
-    const schedulingPayload = await processRescheduling(targets);
-    Object.assign(dbPayload, schedulingPayload);
-  }
-
-  if (Object.keys(dbPayload).length === 0) {
-    throwErrorHelper("ERROR.RESERVATION.NO_DATA_PROVIDED", 400);
-  }
-
-  return await executeUpdateTransaction(reservation_id, dbPayload);
 };
 
 // ── FUNCIONES AUXILIARES DE ORQUESTACIÓN ──────────────────────────────────────
@@ -104,6 +143,7 @@ const resolveUpdateTargets = (
 
 const processRescheduling = async (
   targets: IUpdateTargets,
+  transaction: Transaction,
 ): Promise<IDBUpdatePayload> => {
   const {
     reservation_id,
@@ -128,6 +168,7 @@ const processRescheduling = async (
     service_id,
     day_of_week,
     date_only, // 👈 Firma simplificada y segura
+    transaction,
   );
 
   validateDatabaseEntities({
@@ -142,6 +183,7 @@ const processRescheduling = async (
   const employeeService = await validateEmployeeServiceUpdate(
     employeeId,
     service_id,
+    transaction,
   );
   if (!employeeService) {
     throwErrorHelper("ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE", 400);
@@ -189,22 +231,30 @@ const processRescheduling = async (
   };
 };
 
-const executeUpdateTransaction = async (
-  reservation_id: number,
-  payload: IDBUpdatePayload,
-) => {
-  const transaction = await db_pool.transaction();
+const isEmployeeSlotConstraintError = (error: unknown): boolean => {
+  if (!(error instanceof UniqueConstraintError)) return false;
+  const dbError = error as UniqueConstraintError & {
+    parent?: { message?: string; constraint?: string; sqlMessage?: string };
+    original?: { message?: string; constraint?: string; sqlMessage?: string };
+  };
+  return [
+    error.message,
+    dbError.parent?.message,
+    dbError.parent?.constraint,
+    dbError.parent?.sqlMessage,
+    dbError.original?.message,
+    dbError.original?.constraint,
+    dbError.original?.sqlMessage,
+  ].some((value) => typeof value === "string" && value.includes("uq_employee_slot"));
+};
+
+const rollbackPreservingError = async (
+  transaction: Transaction,
+): Promise<void> => {
   try {
-    const isUpdated = await updateReservationModel(
-      reservation_id,
-      payload,
-      transaction,
-    );
-    await transaction.commit();
-    return isUpdated;
-  } catch (error) {
     await transaction.rollback();
-    throwErrorHelper("ERROR.RESERVATION.UPDATE_FAILED", 500);
+  } catch (rollbackError) {
+    console.error("No se pudo revertir la transaccion de reserva:", rollbackError);
   }
 };
 

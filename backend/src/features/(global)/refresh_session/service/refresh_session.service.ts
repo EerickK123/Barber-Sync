@@ -1,83 +1,72 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
-import bcrypt from "bcrypt";
 import Dayjs from "../../../../global/lib/dayjs";
 import { throwErrorHelper } from "../../../../global/helpers";
 import { RefreshSessionResponse } from "../types/refresh_session.types";
 import {
-  findActiveTokensByDevice,
+  findActiveTokenById,
   findUserForToken,
   updateTokenById,
   upsertRefreshToken,
 } from "../model/refresh_session.model";
 
-// ── Helpers exportados para reusar en auth.service al hacer login ─────────────
-
-export const generateRefreshToken = (): string => {
-  return crypto.randomBytes(64).toString("hex");
-};
-
-export const hashRefreshToken = async (token: string): Promise<string> => {
-  return await bcrypt.hash(token, 12);
-};
-
 export const saveRefreshToken = async (
   userUuid: string,
   device: string,
-  plainToken: string,
-): Promise<void> => {
-  const tokenHash = await hashRefreshToken(plainToken);
-  const expiresAtStr = Dayjs().add(30, "day").format("YYYY-MM-DD HH:mm");
-
-  await upsertRefreshToken(userUuid, device, tokenHash, expiresAtStr);
+): Promise<string> => {
+  const secret = generateRefreshSecret();
+  const tokenRecord = await upsertRefreshToken(
+    userUuid,
+    device,
+    hashRefreshSecret(secret),
+    Dayjs.utc().add(30, "day").toDate(),
+  );
+  return `${tokenRecord.getDataValue("rt_id")}.${secret}`;
 };
-
 
 export const refreshSessionService = async (
   incomingRefreshToken: string,
   device: string,
 ): Promise<RefreshSessionResponse> => {
-  const currentDatetimeStr = Dayjs().format("YYYY-MM-DD HH:mm");
+  const parsedToken = parseRefreshToken(incomingRefreshToken);
+  if (!parsedToken) {
+    return throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
+  }
 
-  const activeTokens = await findActiveTokensByDevice(
+  const matchedToken = await findActiveTokenById(
+    parsedToken.tokenId,
     device,
-    currentDatetimeStr,
+    Dayjs.utc().toDate(),
   );
 
-  let matchedToken = null;
-  for (const row of activeTokens) {
-    const isMatch = await bcrypt.compare(incomingRefreshToken, row.rt_token);
-    if (isMatch) {
-      matchedToken = row;
-      break;
-    }
+  if (
+    !matchedToken ||
+    !isSecretMatch(parsedToken.secret, matchedToken.rt_token)
+  ) {
+    return throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
   }
 
-  if (!matchedToken) {
-    throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
-  }
-
-  const userUuid = matchedToken!.rt_user;
+  const userUuid = matchedToken.rt_user;
   const user = await findUserForToken(userUuid);
 
   if (!user) {
-    throwErrorHelper("ERROR.REFRESH.USER_NOT_FOUND", 404);
+    return throwErrorHelper("ERROR.REFRESH.USER_NOT_FOUND", 404);
   }
 
 
-  const newRefreshToken = generateRefreshToken();
-  const newTokenHash = await hashRefreshToken(newRefreshToken);
-  const newExpiresAtStr = Dayjs().add(30, "day").format("YYYY-MM-DD HH:mm");
+  const newSecret = generateRefreshSecret();
+  const newTokenHash = hashRefreshSecret(newSecret);
+  const newExpiresAt = Dayjs.utc().add(30, "day").toDate();
 
   const [updatedCount] = await updateTokenById(
-    matchedToken!.rt_id,
-    matchedToken!.rt_token,
+    matchedToken.rt_id,
+    matchedToken.rt_token,
     newTokenHash,
-    newExpiresAtStr,
+    newExpiresAt,
   );
 
   if (updatedCount < 1) {
-    throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
+    return throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
   }
 
   const secretKey = process.env.JWT_SECRET;
@@ -87,10 +76,10 @@ export const refreshSessionService = async (
 
   const newAccessToken = jwt.sign(
     {
-      uuid: user!.uuid,
-      user_role: user!.user_role,
-      user_name: user!.user_name,
-      user_lastname: user!.user_lastname,
+      uuid: user.uuid,
+      user_role: user.user_role,
+      user_name: user.user_name,
+      user_lastname: user.user_lastname,
     },
     secretKey!,
     { expiresIn: "1h" },
@@ -98,6 +87,31 @@ export const refreshSessionService = async (
 
   return {
     access_token: newAccessToken,
-    refresh_token: newRefreshToken,
+    refresh_token: `${matchedToken.rt_id}.${newSecret}`,
   };
+};
+
+const generateRefreshSecret = (): string =>
+  crypto.randomBytes(32).toString("hex");
+
+const hashRefreshSecret = (secret: string): string =>
+  crypto.createHash("sha256").update(secret, "utf8").digest("hex");
+
+const parseRefreshToken = (
+  token: string,
+): { tokenId: number; secret: string } | null => {
+  const match = /^([1-9]\d*)\.([a-f\d]{64})$/.exec(token);
+  if (!match) return null;
+
+  const tokenId = Number(match[1]);
+  if (!Number.isSafeInteger(tokenId)) return null;
+
+  return { tokenId, secret: match[2] };
+};
+
+const isSecretMatch = (secret: string, storedHash: string): boolean => {
+  if (!/^[a-f\d]{64}$/.test(storedHash)) return false;
+  const incomingHash = Buffer.from(hashRefreshSecret(secret), "hex");
+  const expectedHash = Buffer.from(storedHash, "hex");
+  return crypto.timingSafeEqual(incomingHash, expectedHash);
 };

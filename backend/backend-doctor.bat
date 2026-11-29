@@ -37,9 +37,11 @@ $BusinessUuid = $null
 $Results = New-Object System.Collections.Generic.List[object]
 $InteractiveMode = $true
 $ServerProcess = $null
+$ServerStartTime = $null
 $OwnServer = $false
 $BaseUri = $null
 $CloudinaryCleanupComplete = $false
+$DoctorSuitePassed = $true
 
 function Read-DotEnv {
     param([string]$Path)
@@ -80,7 +82,33 @@ function Stop-ProcessTree {
         Get-CimInstance Win32_Process -Filter "ParentProcessId=$pid" -ErrorAction SilentlyContinue |
             ForEach-Object { $queue.Enqueue([int]$_.ProcessId) }
     }
-    foreach ($pidToStop in $pids) {
+
+    if ($script:ServerStartTime) {
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.CommandLine -and
+                $_.CreationDate -ge $script:ServerStartTime.AddSeconds(-1) -and
+                $_.CommandLine.IndexOf($BackendRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            } |
+            ForEach-Object {
+                if (!$pids.Contains([int]$_.ProcessId)) {
+                    $pids.Add([int]$_.ProcessId)
+                }
+            }
+    }
+
+    $supervisors = New-Object System.Collections.Generic.List[int]
+    foreach ($process in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        if ($pids.Contains([int]$process.ProcessId) -and
+            $process.CommandLine -match "ts-node-dev[\\/]+lib[\\/]+bin\.js") {
+            $supervisors.Add([int]$process.ProcessId)
+        }
+    }
+    foreach ($pidToStop in $supervisors) {
+        Stop-Process -Id $pidToStop -Force -ErrorAction SilentlyContinue
+    }
+    for ($i = $pids.Count - 1; $i -ge 0; $i--) {
+        $pidToStop = $pids[$i]
         Stop-Process -Id $pidToStop -Force -ErrorAction SilentlyContinue
     }
 }
@@ -93,11 +121,13 @@ function Start-Backend {
     }
 
     Write-Host "  Iniciando npm run dev..." -ForegroundColor Cyan
+    $script:ServerStartTime = Get-Date
     $script:ServerProcess = Start-Process -FilePath "cmd.exe" `
-        -ArgumentList "/d /c npm run dev" `
+        -ArgumentList "/d /k npm run dev" `
         -WorkingDirectory $BackendRoot `
         -WindowStyle Hidden `
         -PassThru
+    $script:OwnServer = $true
 
     $deadline = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $deadline) {
@@ -268,6 +298,152 @@ function Get-JwtUuid {
     } catch {
         return $null
     }
+}
+
+function Invoke-DoctorNode {
+    param(
+        [string]$Code,
+        [hashtable]$Environment
+    )
+    $previousValues = @{}
+    foreach ($key in $Environment.Keys) {
+        $previousValues[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
+        [Environment]::SetEnvironmentVariable($key, [string]$Environment[$key], "Process")
+    }
+
+    $codeB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Code))
+    try {
+        $output = & node -e "eval(Buffer.from('$codeB64','base64').toString())" 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Falló una operación SQL del doctor: $($output -join [Environment]::NewLine)"
+        }
+        return ($output -join [Environment]::NewLine).Trim()
+    } finally {
+        foreach ($key in $Environment.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $previousValues[$key], "Process")
+        }
+    }
+}
+
+function Initialize-DoctorSchedulingData {
+    param([int]$ShopId)
+    $code = @'
+const mysql = require("mysql2/promise");
+(async () => {
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+  });
+  try {
+    await connection.beginTransaction();
+    for (let day = 0; day < 7; day++) {
+      await connection.execute(
+        "INSERT INTO schedule (schedule_barbershop, schedule_day_of_week, schedule_open_time, schedule_close_time) VALUES (?, ?, '00:00:00', '23:55:00')",
+        [Number(process.env.DOCTOR_SHOP_ID), day]
+      );
+    }
+    const [service] = await connection.execute(
+      "INSERT INTO services_by_barbershop (sxb_barbershop, sxb_service_name, sxb_service_duration, sxb_price) VALUES (?, ?, '00:30:00', 10000)",
+      [Number(process.env.DOCTOR_SHOP_ID), "Doctor service " + process.env.DOCTOR_RUN_ID]
+    );
+    await connection.commit();
+    console.log("DOCTOR_SERVICE_ID=" + service.insertId);
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    await connection.end();
+  }
+})().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+'@
+    $output = Invoke-DoctorNode $code @{
+        DOCTOR_SHOP_ID = $ShopId
+        DOCTOR_RUN_ID = $RunId
+    }
+    $match = [regex]::Match($output, "DOCTOR_SERVICE_ID=(\d+)")
+    if (!$match.Success) {
+        throw "No se pudo recuperar el servicio temporal creado para las pruebas."
+    }
+    return [int]$match.Groups[1].Value
+}
+
+function Get-DoctorPrivateCode {
+    param([int]$ShopId)
+    $code = @'
+const mysql = require("mysql2/promise");
+(async () => {
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+  });
+  try {
+    const [rows] = await connection.execute(
+      "SELECT barbershop_private_code FROM barbershops WHERE barbershop_id = ?",
+      [Number(process.env.DOCTOR_SHOP_ID)]
+    );
+    if (!rows.length) throw new Error("No se encontró la barbería temporal.");
+    console.log("DOCTOR_PRIVATE_CODE=" + rows[0].barbershop_private_code);
+  } finally {
+    await connection.end();
+  }
+})().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+'@
+    $output = Invoke-DoctorNode $code @{ DOCTOR_SHOP_ID = $ShopId }
+    $match = [regex]::Match($output, "DOCTOR_PRIVATE_CODE=(\S+)")
+    if (!$match.Success) {
+        throw "No se pudo recuperar el código privado vigente de la barbería temporal."
+    }
+    return $match.Groups[1].Value
+}
+
+function Get-DoctorReservationId {
+    param(
+        [string]$ClientUuid,
+        [int]$ShopId
+    )
+    $code = @'
+const mysql = require("mysql2/promise");
+(async () => {
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+  });
+  try {
+    const [rows] = await connection.execute(
+      "SELECT reservation_id FROM reservations WHERE reservation_client = ? AND reservation_barbershop = ? ORDER BY reservation_id DESC LIMIT 1",
+      [process.env.DOCTOR_CLIENT_UUID, Number(process.env.DOCTOR_SHOP_ID)]
+    );
+    if (!rows.length) throw new Error("No se encontró la reserva temporal recién creada.");
+    console.log("DOCTOR_RESERVATION_ID=" + rows[0].reservation_id);
+  } finally {
+    await connection.end();
+  }
+})().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+'@
+    $output = Invoke-DoctorNode $code @{
+        DOCTOR_CLIENT_UUID = $ClientUuid
+        DOCTOR_SHOP_ID = $ShopId
+    }
+    $match = [regex]::Match($output, "DOCTOR_RESERVATION_ID=(\d+)")
+    if (!$match.Success) {
+        throw "No se pudo recuperar el ID de la reserva temporal."
+    }
+    return [int]$match.Groups[1].Value
 }
 
 function Get-CloudinaryPublicId {
@@ -759,11 +935,27 @@ function Run-Suite {
         $script:ClientRefresh = $loginResponse.BodyObj.result.tokens.refresh_token
         $script:ClientUuid = Get-JwtUuid $ClientToken
     }
+    $refreshFormatValid = $ClientRefresh -match '^\d+\.[0-9a-f]{64}$'
+    $script:Results.Add([pscustomobject]@{
+        Name = "Formato de refresh token emitido"
+        Passed = $refreshFormatValid
+        Status = if($refreshFormatValid){"valido"}else{"invalido"}
+        ExpectedStatus = "id.secreto SHA-256"
+        ExpectedMessage = "rt_id y secreto hexadecimal"
+    })
 
     Invoke-BackendTest "Login de cliente con password incorrecta" "POST" "$BaseUri/api/public/auth/login" @{
         email=$ClientEmail
         password="Incorrecta!123"
     } @(401) "ERROR.AUTH.INVALID_CREDENTIALS" @{"x-app-origin"="x-client-app"} | Out-Null
+    Invoke-BackendTest "Password incorrecta no revela rol por origen" "POST" "$BaseUri/api/public/auth/login" @{
+        email=$ClientEmail
+        password="Incorrecta!123"
+    } @(401) "ERROR.AUTH.INVALID_CREDENTIALS" @{"x-app-origin"="x-business-app"} | Out-Null
+    Invoke-BackendTest "Origen de negocio rechaza cliente con password correcta" "POST" "$BaseUri/api/public/auth/login" @{
+        email=$ClientEmail
+        password=$ClientPassword
+    } @(403) "ERROR.AUTH.ROLE_NOT_AUTHORIZED" @{"x-app-origin"="x-business-app"} | Out-Null
 
     Invoke-BackendTest "Refresh invalido" "POST" "$BaseUri/api/public/session/refresh" @{
         refresh_token="token-inexistente"
@@ -784,7 +976,7 @@ function Run-Suite {
     Invoke-BackendTest "Perfil de cliente" "GET" "$BaseUri/api/private/clients/getClientProfile" $null @(200) "SUCCESS.CLIENT.PROFILE_RECOVERED" $authClient | Out-Null
 
     $profileImage1 = New-TestImage "barber-doctor-avatar1-$RunId"
-    $profileData1 = @{ "update-profile" = @{ profile_info = @{ name = "DoctorActualizado"; phone = "3001234567" } } }
+    $profileData1 = @{ "update-profile" = @{ profile_info = @{ name = "DoctorActualizado"; phone = "304$($RunId.Substring($RunId.Length - 7))" } } }
     $multipart1 = Send-Multipart "PATCH" "$BaseUri/api/private/clients/updateClientProfile" $authClient @{ data = ($profileData1 | ConvertTo-Json -Compress) } $profileImage1
     $profileMultipart1Obj = $null
     if ($multipart1.Body) { try {$profileMultipart1Obj=$multipart1.Body|ConvertFrom-Json}catch{} }
@@ -855,8 +1047,11 @@ function Run-Suite {
     Invoke-BackendTest "Actualizar reserva sin datos" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
         reservation_info=@{ reservation_id=999999 }
     } @(400) "ERROR.RESERVATION.INVALID_DATA" $authClient | Out-Null
-    Invoke-BackendTest "Actualizar reserva inexistente" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
+    Invoke-BackendTest "Estado de cancelacion de cliente no permitido" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
         reservation_info=@{ reservation_id=999999; reservation_status=4 }
+    } @(400) "ERROR.RESERVATION.INVALID_DATA" $authClient | Out-Null
+    Invoke-BackendTest "Actualizar reserva inexistente" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
+        reservation_info=@{ reservation_id=999999; reservation_datetime="2099-01-01 10:00" }
     } @(404) "ERROR.RESERVATION.NOT_FOUND_OR_UNAUTHORIZED" $authClient | Out-Null
 
     $employeeRegistration = @{
@@ -893,11 +1088,19 @@ function Run-Suite {
         user_email=$BusinessEmail
         user_password=$BusinessPassword
         user_phone="302$($RunId.Substring($RunId.Length - 7))"
-        admin_phone_alt="3027654321"
+        admin_phone_alt="305$($RunId.Substring($RunId.Length - 7))"
     }
     $businessAdminRegister = Invoke-BackendTest "Registro de admin de negocio" "POST" "$BaseUri/api/public/business/register" $businessRegistration @(201) "SUCCESS.ADMIN.CREATED" @{"x-app-origin"="x-business-app"}
     if ($businessAdminRegister.Status -eq 201 -and $businessAdminRegister.BodyObj) {
         $script:BusinessToken = $businessAdminRegister.BodyObj.result.tokens.access_token
+        $script:BusinessUuid = Get-JwtUuid $BusinessToken
+    }
+    $businessLogin = Invoke-BackendTest "Login de administrador de negocio" "POST" "$BaseUri/api/public/auth/login" @{
+        email=$BusinessEmail
+        password=$BusinessPassword
+    } @(200) "SUCCESS.LOGIN.AUTHENTICATED" @{"x-app-origin"="x-business-app"}
+    if ($businessLogin.Status -eq 200) {
+        $script:BusinessToken = $businessLogin.BodyObj.result.tokens.access_token
         $script:BusinessUuid = Get-JwtUuid $BusinessToken
     }
 
@@ -970,6 +1173,99 @@ function Run-Suite {
             ExpectedStatus = "codigos y carpetas correctos"
             ExpectedMessage = "barbernow/barbershops"
         })
+
+        $serviceId = Initialize-DoctorSchedulingData $BarbershopId
+
+        $employeeLink = Invoke-BackendTest "Vincular empleado con codigo privado vigente" "POST" "$BaseUri/api/private/employees/linkEmployeeToBarbershop" @{
+            barbershop_private_code=$createdData.privateCode
+        } @(200) "SUCCESS.BARBERSHOP.JOINED" $authEmployee
+        if ($employeeLink.Status -eq 200) {
+            $rotatedPrivateCode = Get-DoctorPrivateCode $BarbershopId
+            $codeRotated = $rotatedPrivateCode -ne $createdData.privateCode
+            $script:Results.Add([pscustomobject]@{
+                Name = "Rotacion de codigo privado al vincular"
+                Passed = $codeRotated
+                Status = if($codeRotated){"rotado"}else{"sin cambio"}
+                ExpectedStatus = "codigo nuevo"
+                ExpectedMessage = "el codigo anterior deja de servir"
+            })
+            Invoke-BackendTest "Rechazar codigo privado anterior" "POST" "$BaseUri/api/private/employees/linkEmployeeToBarbershop" @{
+                barbershop_private_code=$createdData.privateCode
+            } @(404) "ERROR.BARBERSHOP.NOT_FOUND" $authEmployee | Out-Null
+        }
+
+        Invoke-BackendTest "Servicios disponibles para empleado vinculado" "GET" "$BaseUri/api/private/employees/getBarbershopServices" $null @(200) "SUCCESS.RESERVATIONS.RECOVERED" $authEmployee | Out-Null
+        Invoke-BackendTest "Sincronizar servicio del empleado" "POST" "$BaseUri/api/private/employees/syncEmployeeServices" @{
+            service_ids=@($serviceId)
+        } @(200) "SUCCESS.EMPLOYEE_SERVICES.SYNCED" $authEmployee | Out-Null
+        $onboardingAfterSetup = Invoke-BackendTest "Onboarding luego de vincular y sincronizar" "GET" "$BaseUri/api/private/employees/getOnboardingStatus" $null @(200) "SUCCESS.EMPLOYEE.STATUS_RETRIEVED" $authEmployee
+
+        Invoke-BackendTest "Unirse a barberia existente" "POST" "$BaseUri/api/private/clients/joinBarbershop" @{
+            barbershop_code=$createdData.code
+        } @(200) "SUCCESS.BARBERSHOP.JOINED" $authClient | Out-Null
+        Invoke-BackendTest "Perfil de barberia existente" "POST" "$BaseUri/api/private/clients/getBarbershopProfile" @{
+            barbershop_code=$createdData.code
+        } @(200) "SUCCESS.BARBERSHOPS.PROFILE_RECOVERED" $authClient | Out-Null
+
+        $bogotaNow = [TimeZoneInfo]::ConvertTimeFromUtc(
+            [DateTime]::UtcNow,
+            [TimeZoneInfo]::FindSystemTimeZoneById("SA Pacific Standard Time")
+        )
+        $reservationDate = $bogotaNow.Date.AddDays(1)
+        $reservationTime1 = $reservationDate.AddHours(10).ToString("yyyy-MM-dd HH:mm")
+        $reservationTime2 = $reservationDate.AddHours(11).ToString("yyyy-MM-dd HH:mm")
+        $reservationTime3 = $reservationDate.AddHours(12).ToString("yyyy-MM-dd HH:mm")
+
+        $reservation1 = Invoke-BackendTest "Crear reserva valida" "POST" "$BaseUri/api/private/clients/createReservation" @{
+            reservation_info=@{
+                reservation_barbershop=[int]$BarbershopId
+                reservation_service=[int]$serviceId
+                reservation_employee=[string]$EmployeeUuid
+                reservation_datetime=$reservationTime1
+            }
+        } @(201) "SUCCESS.RESERVATION.CREATED" $authClient
+        if ($reservation1.Status -eq 201) {
+            $reservationId1 = Get-DoctorReservationId $ClientUuid $BarbershopId
+            Invoke-BackendTest "Reprogramar reserva pendiente" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
+                reservation_info=@{
+                    reservation_id=$reservationId1
+                    reservation_datetime=$reservationTime2
+                }
+            } @(200) "SUCCESS.RESERVATION.UPDATED" $authClient | Out-Null
+            Invoke-BackendTest "Agenda del empleado con reserva" "GET" "$BaseUri/api/private/employees/getEmployeeSchedule?startDate=$($reservationDate.ToString('yyyy-MM-dd'))&endDate=$($reservationDate.ToString('yyyy-MM-dd'))&status=1&page=1&limit=20" $null @(200) "SUCCESS.EMPLOYEE_AGENDA.FETCHED" $authEmployee | Out-Null
+            Invoke-BackendTest "Reservas del cliente con cita" "GET" "$BaseUri/api/private/clients/getClientReservations?status_id=1&page=1&limit=20" $null @(200) "SUCCESS.RESERVATIONS.RECOVERED" $authClient | Out-Null
+            Invoke-BackendTest "Cancelar reserva reprogramada desde empleado" "DELETE" "$BaseUri/api/private/employees/cancelReservation/$reservationId1" $null @(200) "SUCCESS.RESERVATION.CANCELLED" $authEmployee | Out-Null
+            Invoke-BackendTest "No modificar reserva cancelada por empleado" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
+                reservation_info=@{
+                    reservation_id=$reservationId1
+                    reservation_datetime=$reservationTime3
+                }
+            } @(409) "ERROR.RESERVATION.NOT_MODIFIABLE" $authClient | Out-Null
+        }
+
+        $reservation2 = Invoke-BackendTest "Crear segunda reserva para cancelacion de cliente" "POST" "$BaseUri/api/private/clients/createReservation" @{
+            reservation_info=@{
+                reservation_barbershop=[int]$BarbershopId
+                reservation_service=[int]$serviceId
+                reservation_employee=[string]$EmployeeUuid
+                reservation_datetime=$reservationTime3
+            }
+        } @(201) "SUCCESS.RESERVATION.CREATED" $authClient
+        if ($reservation2.Status -eq 201) {
+            $reservationId2 = Get-DoctorReservationId $ClientUuid $BarbershopId
+            Invoke-BackendTest "Cancelar reserva pendiente desde cliente" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
+                reservation_info=@{
+                    reservation_id=$reservationId2
+                    reservation_status=3
+                }
+            } @(200) "SUCCESS.RESERVATION.UPDATED" $authClient | Out-Null
+            Invoke-BackendTest "No reprogramar reserva cancelada por cliente" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
+                reservation_info=@{
+                    reservation_id=$reservationId2
+                    reservation_datetime=$reservationTime2
+                }
+            } @(409) "ERROR.RESERVATION.NOT_MODIFIABLE" $authClient | Out-Null
+        }
     }
 
     Cleanup-Cloudinary
@@ -988,37 +1284,44 @@ function Run-Suite {
     }
     Write-Host ""
     Write-Host ("TOTAL: {0}/{1} pruebas aprobadas" -f $passedCount, $Results.Count) -ForegroundColor $(if($passedCount-eq $Results.Count){"Green"}else{"Yellow"})
+    $script:DoctorSuitePassed = $passedCount -eq $Results.Count
     Write-Host ""
 }
 
 Read-DotEnv (Join-Path $BackendRoot ".env")
+Write-Host "Destino de BD configurado: DB_HOST=$($env:DB_HOST); DB_NAME=$($env:DB_NAME)" -ForegroundColor Yellow
 $Port = 3000
 if ($env:PORT -and [int]::TryParse($env:PORT, [ref]$Port)) { }
 $BaseUri = "http://localhost:$Port"
 $script:BaseUri = $BaseUri
 
-Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "BARBER-SYNC BACKEND DOCTOR" -ForegroundColor Cyan
-Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "1. Modo interactivo: muestra cada envio, espera Enter y limpia."
-Write-Host "2. Modo automatico: ejecuta toda la suite sin pausas."
-Write-Host "3. Mostrar cobertura de pruebas."
-Write-Host "4. Salir."
+if ($env:BARBERSYNC_DOCTOR_MODE -eq "automatic") {
+    $InteractiveMode = $false
+    Write-Host "Modo automatico solicitado por entorno." -ForegroundColor Cyan
+} else {
+    Write-Host "============================================================" -ForegroundColor Cyan
+    Write-Host "BARBER-SYNC BACKEND DOCTOR" -ForegroundColor Cyan
+    Write-Host "============================================================" -ForegroundColor Cyan
+    Write-Host "1. Modo interactivo: muestra cada envio, espera Enter y limpia."
+    Write-Host "2. Modo automatico: ejecuta toda la suite sin pausas."
+    Write-Host "3. Mostrar cobertura de pruebas."
+    Write-Host "4. Salir."
 
-while ($true) {
-    $choice = (Read-Host "Seleccione una opcion").Trim()
-    switch ($choice) {
-        "1" { $InteractiveMode = $true }
-        "2" { $InteractiveMode = $false }
-        "3" {
-            Write-Host ""
-            Write-Host "Cobertura: salud, auth, refresh, clientes, reservas, perfiles, Cloudinary, barberias, push, empleados, agenda y cancelacion."
-            continue
+    while ($true) {
+        $choice = (Read-Host "Seleccione una opcion").Trim()
+        switch ($choice) {
+            "1" { $InteractiveMode = $true }
+            "2" { $InteractiveMode = $false }
+            "3" {
+                Write-Host ""
+                Write-Host "Cobertura: rutas publicas, auth, refresh, registro de roles, perfiles, barberias, fotos, empleados, vinculos, servicios, agenda, reservas, estados, push token y limpieza SQL/Cloudinary."
+                continue
+            }
+            "4" { exit 0 }
+            default { Write-Host "Opcion invalida." -ForegroundColor Red; continue }
         }
-        "4" { exit 0 }
-        default { Write-Host "Opcion invalida." -ForegroundColor Red; continue }
+        break
     }
-    break
 }
 
 Set-Location $BackendRoot
@@ -1033,6 +1336,7 @@ try {
     $OwnServer = $started
     Run-Suite $BaseUri
 } catch {
+    $script:DoctorSuitePassed = $false
     Write-Host ""
     Write-Host "ERROR DEL DOCTOR: $($_.Exception.Message)" -ForegroundColor Red
 } finally {
@@ -1041,10 +1345,12 @@ try {
             Cleanup-Cloudinary
             $script:CloudinaryCleanupComplete = $true
         } catch {
+            $script:DoctorSuitePassed = $false
             Write-Host "  ERROR limpiando assets de Cloudinary: $($_.Exception.Message)" -ForegroundColor Red
         }
     }
     try { Cleanup-DoctorData } catch {
+        $script:DoctorSuitePassed = $false
         Write-Host "  ERROR limpiando datos temporales: $($_.Exception.Message)" -ForegroundColor Red
     }
     if ($OwnServer -and $script:ServerProcess) {
@@ -1054,5 +1360,11 @@ try {
         Remove-Item $image -Force -ErrorAction SilentlyContinue
     }
     Write-Host ""
-    Read-Host "Presione Enter para cerrar"
+    Write-Host "Pruebas finalizadas. El resumen permanece visible hasta que presione Enter." -ForegroundColor Cyan
+    if ($env:BARBERSYNC_DOCTOR_NO_PAUSE -ne "1") {
+        Read-Host "Presione Enter para cerrar"
+    }
 }
+
+if (!$DoctorSuitePassed) { exit 1 }
+exit 0

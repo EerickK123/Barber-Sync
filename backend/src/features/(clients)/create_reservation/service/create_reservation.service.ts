@@ -1,6 +1,7 @@
 import Dayjs from "../../../../global/lib/dayjs";
 import { db_pool } from "../../../../global/db/config/db-config";
 import { throwErrorHelper } from "../../../../global/helpers";
+import { UniqueConstraintError } from "sequelize";
 import {
   getValidationData,
   validateEmployeeService,
@@ -15,83 +16,98 @@ export const createReservationService = async (
   data: ICreateReservationData,
   clientUuid: string,
 ) => {
-  const reservationDate = parseReservationDate(data.reservation_datetime);
-  validateReservationInput(reservationDate);
+  const transaction = await db_pool.transaction();
+  try {
+    const reservationDate = parseReservationDate(data.reservation_datetime);
+    validateReservationInput(reservationDate);
 
-  const { date, dayOfWeek } = getReservationWindow(reservationDate);
-  const validationData = await getValidationData(
-    data.reservation_barbershop,
-    data.reservation_employee,
-    data.reservation_service,
-    dayOfWeek,
-    date,
-  );
+    const { date, dayOfWeek } = getReservationWindow(reservationDate);
+    const validationData = await getValidationData(
+      data.reservation_barbershop,
+      data.reservation_employee,
+      data.reservation_service,
+      dayOfWeek,
+      date,
+      transaction,
+    );
 
-  const {
-    employee,
-    targetService,
-    barbershop,
-    barbershopSchedule,
-    existingReservations,
-  } = extractValidationResults(validationData);
+    const {
+      employee,
+      targetService,
+      barbershop,
+      barbershopSchedule,
+      existingReservations,
+    } = extractValidationResults(validationData);
 
-  validateDatabaseEntities({
-    existingReservations,
-    employee,
-    targetService,
-    barbershop,
-    barbershopSchedule,
-  });
+    validateDatabaseEntities({
+      existingReservations,
+      employee,
+      targetService,
+      barbershop,
+      barbershopSchedule,
+    });
 
-  const employeeId = getEmployeeId(employee);
-  const employeeService = await validateEmployeeService(
-    employeeId,
-    data.reservation_service,
-  );
+    const employeeId = getEmployeeId(employee);
+    const employeeService = await validateEmployeeService(
+      employeeId,
+      data.reservation_service,
+      transaction,
+    );
 
-  if (!employeeService) {
-    throwErrorHelper("ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE", 400);
-  }
+    if (!employeeService) {
+      throwErrorHelper("ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE", 400);
+    }
 
-  const reservationMetrics = buildReservationMetrics(
-    reservationDate,
-    barbershopSchedule,
-    targetService,
-  );
+    const reservationMetrics = buildReservationMetrics(
+      reservationDate,
+      barbershopSchedule,
+      targetService,
+    );
 
-  validateSlotBounds(
-    reservationMetrics.startSlot,
-    reservationMetrics.endSlot,
-    reservationMetrics.totalJourneySlots,
-  );
-
-  const employeeReservations = filterEmployeeReservations(
-    existingReservations,
-    employeeId,
-  );
-
-  if (
-    checkOverlapConflict(
-      employeeReservations,
+    validateSlotBounds(
       reservationMetrics.startSlot,
       reservationMetrics.endSlot,
-    )
-  ) {
-    throwErrorHelper("ERROR.RESERVATION.TIME_SLOT_OVERLAP", 409);
-  }
+      reservationMetrics.totalJourneySlots,
+    );
 
-  return await createReservationTransaction({
-    clientUuid,
-    employeeId,
-    reservationData: {
-      ...data,
-      // ISO con "Z" (instante UTC real). Sequelize lo guarda igual sin importar
-      // la zona horaria del servidor; un string sin zona se corre según el proceso Node.
-      reservation_datetime: reservationDate.toISOString(),
-    },
-    startSlot: reservationMetrics.startSlot,
-    occupiedSlots: reservationMetrics.occupiedSlots,
-  });
+    const employeeReservations = filterEmployeeReservations(
+      existingReservations,
+      employeeId,
+    );
+
+    if (
+      checkOverlapConflict(
+        employeeReservations,
+        reservationMetrics.startSlot,
+        reservationMetrics.endSlot,
+      )
+    ) {
+      throwErrorHelper("ERROR.RESERVATION.TIME_SLOT_OVERLAP", 409);
+    }
+
+    const created = await createReservation(
+      {
+        reservation_client: clientUuid,
+        reservation_employee: employeeId,
+        reservation_service: data.reservation_service,
+        reservation_barbershop: data.reservation_barbershop,
+        // ISO con "Z" conserva el instante UTC al guardarlo en la BD.
+        reservation_datetime: reservationDate.toISOString(),
+        reservation_start_slot: reservationMetrics.startSlot,
+        reservation_occupied_slots: reservationMetrics.occupiedSlots,
+      },
+      transaction,
+    );
+
+    await transaction.commit();
+    return created;
+  } catch (error) {
+    await rollbackPreservingError(transaction);
+    if (isEmployeeSlotConstraintError(error)) {
+      throwErrorHelper("ERROR.RESERVATION.TIME_SLOT_OVERLAP", 409);
+    }
+    throw error;
+  }
 };
 
 // El cliente envía la hora de pared de Bogotá ("YYYY-MM-DD HH:mm").
@@ -274,39 +290,29 @@ const checkOverlapConflict = (
     return requestedStart < existingEnd && requestedEnd > existingStart;
   });
 
-const createReservationTransaction = async ({
-  clientUuid,
-  employeeId,
-  reservationData,
-  startSlot,
-  occupiedSlots,
-}: {
-  clientUuid: string;
-  employeeId: number;
-  reservationData: ICreateReservationData;
-  startSlot: number;
-  occupiedSlots: number;
-}) => {
-  const transaction = await db_pool.transaction();
+const isEmployeeSlotConstraintError = (error: unknown): boolean => {
+  if (!(error instanceof UniqueConstraintError)) return false;
+  const dbError = error as UniqueConstraintError & {
+    parent?: { message?: string; constraint?: string; sqlMessage?: string };
+    original?: { message?: string; constraint?: string; sqlMessage?: string };
+  };
+  return [
+    error.message,
+    dbError.parent?.message,
+    dbError.parent?.constraint,
+    dbError.parent?.sqlMessage,
+    dbError.original?.message,
+    dbError.original?.constraint,
+    dbError.original?.sqlMessage,
+  ].some((value) => typeof value === "string" && value.includes("uq_employee_slot"));
+};
 
+const rollbackPreservingError = async (
+  transaction: Awaited<ReturnType<typeof db_pool.transaction>>,
+): Promise<void> => {
   try {
-    const newReservation = await createReservation(
-      {
-        reservation_client: clientUuid,
-        reservation_employee: employeeId,
-        reservation_service: reservationData.reservation_service,
-        reservation_barbershop: reservationData.reservation_barbershop,
-        reservation_datetime: reservationData.reservation_datetime,
-        reservation_start_slot: startSlot,
-        reservation_occupied_slots: occupiedSlots,
-      },
-      transaction,
-    );
-
-    await transaction.commit();
-    return newReservation;
-  } catch (error) {
     await transaction.rollback();
-    throwErrorHelper("ERROR.RESERVATION.UNKNOWN_ERROR", 500);
+  } catch (rollbackError) {
+    console.error("No se pudo revertir la transaccion de reserva:", rollbackError);
   }
 };
