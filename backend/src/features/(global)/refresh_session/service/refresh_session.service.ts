@@ -4,6 +4,11 @@ import Dayjs from "../../../../global/lib/dayjs";
 import { throwErrorHelper } from "../../../../global/helpers";
 import { RefreshSessionResponse } from "../types/refresh_session.types";
 import {
+  hashRefreshSecret,
+  isRefreshSecretMatch,
+  parseRefreshToken,
+} from "./refresh_token.utils";
+import {
   findActiveTokenById,
   findUserForToken,
   updateTokenById,
@@ -41,7 +46,7 @@ export const refreshSessionService = async (
 
   if (
     !matchedToken ||
-    !isSecretMatch(parsedToken.secret, matchedToken.rt_token)
+    !isRefreshSecretMatch(parsedToken.secret, matchedToken.rt_token)
   ) {
     return throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
   }
@@ -82,7 +87,7 @@ export const refreshSessionService = async (
       user_lastname: user.user_lastname,
     },
     secretKey!,
-    { expiresIn: "1h" },
+    { expiresIn: "7m" },
   );
 
   return {
@@ -93,25 +98,3 @@ export const refreshSessionService = async (
 
 const generateRefreshSecret = (): string =>
   crypto.randomBytes(32).toString("hex");
-
-const hashRefreshSecret = (secret: string): string =>
-  crypto.createHash("sha256").update(secret, "utf8").digest("hex");
-
-const parseRefreshToken = (
-  token: string,
-): { tokenId: number; secret: string } | null => {
-  const match = /^([1-9]\d*)\.([a-f\d]{64})$/.exec(token);
-  if (!match) return null;
-
-  const tokenId = Number(match[1]);
-  if (!Number.isSafeInteger(tokenId)) return null;
-
-  return { tokenId, secret: match[2] };
-};
-
-const isSecretMatch = (secret: string, storedHash: string): boolean => {
-  if (!/^[a-f\d]{64}$/.test(storedHash)) return false;
-  const incomingHash = Buffer.from(hashRefreshSecret(secret), "hex");
-  const expectedHash = Buffer.from(storedHash, "hex");
-  return crypto.timingSafeEqual(incomingHash, expectedHash);
-};

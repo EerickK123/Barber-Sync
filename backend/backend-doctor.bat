@@ -300,6 +300,18 @@ function Get-JwtUuid {
     }
 }
 
+function Get-JwtLifetimeSeconds {
+    param([string]$Token)
+    try {
+        $part = $Token.Split('.')[1].Replace('-','+').Replace('_','/')
+        $part = $part.PadRight($part.Length + (4 - ($part.Length % 4)) % 4, '=')
+        $payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($part)) | ConvertFrom-Json
+        return [int]$payload.exp - [int]$payload.iat
+    } catch {
+        return -1
+    }
+}
+
 function Invoke-DoctorNode {
     param(
         [string]$Code,
@@ -943,6 +955,14 @@ function Run-Suite {
         ExpectedStatus = "id.secreto SHA-256"
         ExpectedMessage = "rt_id y secreto hexadecimal"
     })
+    $loginAccessLifetime = Get-JwtLifetimeSeconds $ClientToken
+    $script:Results.Add([pscustomobject]@{
+        Name = "Vigencia de access token de login"
+        Passed = $loginAccessLifetime -eq 420
+        Status = "$loginAccessLifetime segundos"
+        ExpectedStatus = "420 segundos"
+        ExpectedMessage = "7 minutos"
+    })
 
     Invoke-BackendTest "Login de cliente con password incorrecta" "POST" "$BaseUri/api/public/auth/login" @{
         email=$ClientEmail
@@ -961,18 +981,36 @@ function Run-Suite {
         refresh_token="token-inexistente"
     } @(401) "ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN" @{"x-app-origin"="x-client-app"} | Out-Null
 
+    $refreshTokenBeforeRotation = $ClientRefresh
     $refreshResponse = Invoke-BackendTest "Refresh valido" "POST" "$BaseUri/api/public/session/refresh" @{
-        refresh_token=$ClientRefresh
+        refresh_token=$refreshTokenBeforeRotation
     } @(200) "SUCCESS.SESSION.REFRESHED" @{"x-app-origin"="x-client-app"}
     if ($refreshResponse.Status -eq 200) {
         $script:ClientToken = $refreshResponse.BodyObj.result.tokens.access_token
+        $script:ClientRefresh = $refreshResponse.BodyObj.result.tokens.refresh_token
     }
+    $refreshAccessLifetime = Get-JwtLifetimeSeconds $ClientToken
+    $script:Results.Add([pscustomobject]@{
+        Name = "Vigencia de access token renovado"
+        Passed = $refreshAccessLifetime -eq 420
+        Status = "$refreshAccessLifetime segundos"
+        ExpectedStatus = "420 segundos"
+        ExpectedMessage = "7 minutos"
+    })
 
     Invoke-BackendTest "Reutilizacion del refresh rotado" "POST" "$BaseUri/api/public/session/refresh" @{
-        refresh_token=$ClientRefresh
+        refresh_token=$refreshTokenBeforeRotation
     } @(401) "ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN" @{"x-app-origin"="x-client-app"} | Out-Null
 
     $authClient = @{"Authorization"="Bearer $ClientToken"; "x-app-origin"="x-client-app"}
+    $revokeResponse = Invoke-BackendTest "Revocar sesion actual" "DELETE" "$BaseUri/api/private/session/revoke" @{
+        refresh_token=$ClientRefresh
+    } @(200) "SUCCESS.SESSION.REVOKED" $authClient
+    if ($revokeResponse.Status -eq 200) {
+        Invoke-BackendTest "Refresh revocado no se puede reutilizar" "POST" "$BaseUri/api/public/session/refresh" @{
+            refresh_token=$ClientRefresh
+        } @(401) "ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN" @{"x-app-origin"="x-client-app"} | Out-Null
+    }
     Invoke-BackendTest "Perfil de cliente" "GET" "$BaseUri/api/private/clients/getClientProfile" $null @(200) "SUCCESS.CLIENT.PROFILE_RECOVERED" $authClient | Out-Null
 
     $profileImage1 = New-TestImage "barber-doctor-avatar1-$RunId"

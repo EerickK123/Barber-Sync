@@ -8,6 +8,7 @@ import {
 import { AppOrigin, UserRole } from "../global/types/global-types";
 import registerPushTokenroute from "./(global)/register_push_token/register_push_token.route";
 import businessPrivateRoutes from "./(business)/business.private.routes";
+import revokeSessionRoute from "./(global)/revoke_session/revoke_session.route";
 const router = Router();
 
 router.use(
@@ -35,6 +36,12 @@ router.use(
   "/notifications",
   appOriginMiddleware([AppOrigin.ADMIN, AppOrigin.BUSINESS, AppOrigin.CLIENT]),
   registerPushTokenroute,
+);
+
+router.use(
+  "/session",
+  appOriginMiddleware([AppOrigin.ADMIN, AppOrigin.BUSINESS, AppOrigin.CLIENT]),
+  revokeSessionRoute,
 );
 
 /* 

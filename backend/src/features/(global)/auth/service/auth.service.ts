@@ -60,6 +60,6 @@ const generateAccessToken = (
   return jwt.sign(
     { uuid, user_role: role, user_name, user_lastname },
     secretKey as string,
-    { expiresIn: "1h" },
+    { expiresIn: "7m" },
   );
 };

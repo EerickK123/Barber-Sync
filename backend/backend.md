@@ -145,6 +145,7 @@ En las rutas públicas debe enviarse `x-app-origin` según grupo. En las privada
 | `GET /` | Ninguno | Sin parámetros | 200; `result.Headers` reproduce headers de request; `backend en linea`. | Público. |
 | `POST /api/public/auth/login` | `x-app-origin` cualquiera de los 3; `User-Agent` opcional (fallback `unknown`) | JSON `{email,password}`; email válido y password 6–128 chars. | 200; `result.tokens={access_token,refresh_token}`; `SUCCESS.LOGIN.AUTHENTICATED`. | Público; rol de login depende del origen. |
 | `POST /api/public/session/refresh` | `x-app-origin` cualquiera; `User-Agent` usado como dispositivo (fallback `unknown`) | JSON `{refresh_token:string no vacía}` | 200; `result.tokens={access_token,refresh_token}`; `SUCCESS.SESSION.REFRESHED`. | Público, sin access JWT; origen sólo pasa whitelist. |
+| `DELETE /api/private/session/revoke` | Bearer; `x-app-origin` de admin, negocio o cliente | JSON `{refresh_token:string no vacía}` de la sesión a revocar. | 200; `result.revoked=true`; `SUCCESS.SESSION.REVOKED`. Invalida el refresh token; un access JWT ya emitido puede seguir vigente hasta su expiración (máximo 7 minutos). | Privado, disponible para todos los roles autenticados. |
 | `POST /api/public/clients/register` | `x-client-app`; UA opcional; opcional multipart `user_avatar` | `user_name`, `user_lastname`, `user_email`, `user_password`, `user_phone`; JSON directo o `data` (JSON string/objeto), wrapper opcional `create_client_data`. | 201; `result.tokens`; `SUCCESS.CLIENT.CREATED`. | Público, origen cliente. |
 | `POST /api/public/employees/register` | `x-business-app`; UA opcional; opcional multipart `user_avatar` | Mismos campos base; el código reconoce wrapper `create_client_data`. | 201; `result.tokens`; `SUCCESS.CLIENT.CREATED`. | Público, origen negocio; crea User Employee, no perfil Employee. |
 | `POST /api/private/clients/getBarbershopProfile` | Bearer; `x-client-app` | JSON `{barbershop_code:"AAA-000"}`, regex `^[A-Z]{3}-[0-9]{3}$`. | 200; `result.data={barbershop_info,calendar,services,employees}`; `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`. | Privado client (3). |
@@ -162,7 +163,7 @@ En las rutas públicas debe enviarse `x-app-origin` según grupo. En las privada
 | `GET /api/private/employees/getEmployeeSchedule` | Bearer; `x-business-app` | Query opcional fechas `YYYY-MM-DD`, `status` 1–4, `page`/`limit` enteros ≥1. Defaults status 1/page 1/limit 20. | 200; `result={reservations,pagination}`; reservas con datetime, slots, statusId, client/service; `SUCCESS.EMPLOYEE_AGENDA.FETCHED`. | Privado Employee (2). |
 | `POST /api/private/notifications/registerPushToken` | Bearer; origen cualquiera de los tres | Validator declara `pushTokenData.push_token` + `device_type`; controller consume `pushTokenData.token` + `deviceType`. | Si pasa, 200; `result:{}`; `SUCCESS.TOKEN.REGISTERED`. | Privado, sin rol restringido por este router. |
 
-**Shapes de salida:** el perfil de barbería incluye datos básicos, galería, calendario de 21 días, servicios, empleados y skills; el calendario etiqueta reservas propias y sólo para ellas agrega `service_info`. Reservas de cliente contienen fecha local, estado, barbería/servicio/empleado y paginación. Agenda de empleado transforma cliente y servicio. Auth devuelve access JWT de 1h y refresh token rotatorio como `<rt_id>.<secret>`; la BD guarda SHA-256 del secreto y su expiración es de 30 días.
+**Shapes de salida:** el perfil de barbería incluye datos básicos, galería, calendario de 21 días, servicios, empleados y skills; el calendario etiqueta reservas propias y sólo para ellas agrega `service_info`. Reservas de cliente contienen fecha local, estado, barbería/servicio/empleado y paginación. Agenda de empleado transforma cliente y servicio. Auth devuelve access JWT de 7 minutos y refresh token rotatorio como `<rt_id>.<secret>`; la BD guarda SHA-256 del secreto y su expiración es de 30 días.
 
 ## 8. Inventario y explicación de features
 
@@ -180,9 +181,15 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 
 #### `refresh_session`
 - Route `POST /refresh`; validator exige refresh token no vacío; controller extrae token/UA y responde.
-- Service emite un secreto aleatorio de 32 bytes, persiste su hash SHA-256, consulta por `rt_id`, valida expiración y compara el hash con `timingSafeEqual`; rota el secreto y firma JWT 1h. Vigencia refresh: 30 días.
+- Service emite un secreto aleatorio de 32 bytes, persiste su hash SHA-256, consulta por `rt_id`, valida expiración y compara el hash con `timingSafeEqual`; rota el secreto y firma JWT 7m. Vigencia refresh: 30 días.
 - Model consulta token activo por id, obtiene usuario, hace compare-and-replace del hash durante la rotación o upsert por usuario/device en el login.
 - Types: DTO/respuesta y estructuras de token/usuario.
+
+#### `revoke_session`
+- Route `DELETE /revoke`, montada bajo `/api/private/session` y protegida por JWT; acepta los tres orígenes y todos los roles autenticados.
+- Validator exige `refresh_token`; service verifica que el token tenga formato correcto, corresponda al usuario del access JWT y su secreto coincida con el hash guardado.
+- Model elimina sólo esa fila usando `rt_id`, `rt_user` y el hash previo como condición atómica. No revoca otras sesiones del usuario.
+- El access JWT actual permanece utilizable hasta que expire, como máximo en 7 minutos.
 
 #### `register_push_token`
 - Route `POST /registerPushToken` bajo private notifications.
@@ -343,7 +350,7 @@ Literales únicos de `src`; algunos pertenecen a features no montadas/incompleta
 
 ### Éxitos
 
-`SUCCESS.ADMIN.CREATED`, `SUCCESS.BARBERSHOP.JOINED`, `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`, `SUCCESS.BARBERSHOPS.RECOVERED`, `SUCCESS.CLIENT.CREATED`, `SUCCESS.CLIENT.PROFILE_RECOVERED`, `SUCCESS.CLIENT.PROFILE_UPDATED`, `SUCCESS.EMPLOYEE.STATUS_RETRIEVED`, `SUCCESS.EMPLOYEE_AGENDA.FETCHED`, `SUCCESS.EMPLOYEE_SERVICES.SYNCED`, `SUCCESS.LOGIN.AUTHENTICATED`, `SUCCESS.RESERVATION.CANCELLED`, `SUCCESS.RESERVATION.CREATED`, `SUCCESS.RESERVATION.UPDATED`, `SUCCESS.RESERVATIONS.RECOVERED`, `SUCCESS.SESSION.REFRESHED`, `SUCCESS.TOKEN.REGISTERED`.
+`SUCCESS.ADMIN.CREATED`, `SUCCESS.BARBERSHOP.JOINED`, `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`, `SUCCESS.BARBERSHOPS.RECOVERED`, `SUCCESS.CLIENT.CREATED`, `SUCCESS.CLIENT.PROFILE_RECOVERED`, `SUCCESS.CLIENT.PROFILE_UPDATED`, `SUCCESS.EMPLOYEE.STATUS_RETRIEVED`, `SUCCESS.EMPLOYEE_AGENDA.FETCHED`, `SUCCESS.EMPLOYEE_SERVICES.SYNCED`, `SUCCESS.LOGIN.AUTHENTICATED`, `SUCCESS.RESERVATION.CANCELLED`, `SUCCESS.RESERVATION.CREATED`, `SUCCESS.RESERVATION.UPDATED`, `SUCCESS.RESERVATIONS.RECOVERED`, `SUCCESS.SESSION.REFRESHED`, `SUCCESS.SESSION.REVOKED`, `SUCCESS.TOKEN.REGISTERED`.
 
 ## 14. Inconsistencias y límites visibles en el código
 
