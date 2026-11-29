@@ -365,6 +365,7 @@ CREATE TABLE `services_by_barbershop` (
   `sxb_id` int(11) NOT NULL AUTO_INCREMENT,
   `sxb_barbershop` int(11) NOT NULL,
   `sxb_service_name` varchar(150) NOT NULL,
+  `sxb_service_icon` varchar(80) DEFAULT NULL,
   `sxb_service_duration` time NOT NULL,
   `sxb_price` decimal(10,2) NOT NULL DEFAULT 0.00,
   PRIMARY KEY (`sxb_id`),

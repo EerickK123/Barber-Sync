@@ -72,6 +72,7 @@ export const getFullBarbershopDataByCode = async (
         attributes: [
           "sxb_id",
           "sxb_service_name",
+          "sxb_service_icon",
           "sxb_service_duration",
           "sxb_price",
         ],

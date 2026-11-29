@@ -6,7 +6,8 @@ export interface ISchedule {
 
 export interface IBarbershopService {
   sxb_id: number;
-  sxb_service_name: string; 
+  sxb_service_name: string;
+  sxb_service_icon: string | null;
   sxb_service_duration: string;
   sxb_price: string | number;
 }
@@ -133,6 +134,7 @@ export interface ICalendarDayOutput {
 export interface IServiceOutput {
   id: number;
   name: string;
+  icon: string | null;
   duration: string;
   price: number;
 }

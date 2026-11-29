@@ -3,6 +3,7 @@ import createBarbershopRoute from "./create_barbershop/create_barbershop.route";
 import getBarbershopPrivateCodeRoute from "./get_barbershop_private_code/get_barbershop_private_code.route";
 import rotateBarbershopPrivateCodeRoute from "./rotate_barbershop_private_code/rotate_barbershop_private_code.route";
 import uploadBarbershopGalleryRoute from "./upload_barbershop_gallery/upload_barbershop_gallery.route";
+import createBarbershopServiceRoute from "./create_barbershop_service/create_barbershop_service.route";
 
 const router = Router();
 
@@ -10,5 +11,6 @@ router.use("/createBarbershop", createBarbershopRoute);
 router.use("/getBarbershopPrivateCode", getBarbershopPrivateCodeRoute);
 router.use("/rotateBarbershopPrivateCode", rotateBarbershopPrivateCodeRoute);
 router.use(uploadBarbershopGalleryRoute);
+router.use(createBarbershopServiceRoute);
 
 export default router;

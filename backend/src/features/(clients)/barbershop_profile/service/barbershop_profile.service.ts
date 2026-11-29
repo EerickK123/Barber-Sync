@@ -174,6 +174,7 @@ const formatServices = (
   services.map((service) => ({
     id: service.sxb_id,
     name: service.sxb_service_name,
+    icon: service.sxb_service_icon,
     duration: service.sxb_service_duration,
     price: Number(service.sxb_price),
   }));

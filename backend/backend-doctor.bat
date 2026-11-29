@@ -2,7 +2,13 @@
 setlocal
 title Barber-Sync Backend Doctor
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$text=[IO.File]::ReadAllText((Resolve-Path '%~f0')); $marker=':__POWERSHELL_DOCTOR__'; $i=$text.LastIndexOf($marker); if($i -lt 0){exit 10}; $script=$text.Substring($i+$marker.Length).TrimStart([char]13,[char]10); $path=Join-Path $env:TEMP 'BarberSyncBackendDoctor.ps1'; [IO.File]::WriteAllText($path,$script,[Text.UTF8Encoding]::new($false)); try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $path '%~dp0' } finally { Remove-Item $path -Force -ErrorAction SilentlyContinue }"
-exit /b %errorlevel%
+set "_DOCTOR_EXIT_CODE=%errorlevel%"
+if not "%BARBERSYNC_DOCTOR_NO_PAUSE%"=="1" (
+    echo.
+    echo Pruebas finalizadas. El resumen permanece visible. Presione una tecla para cerrar.
+    pause >nul
+)
+exit /b %_DOCTOR_EXIT_CODE%
 :__POWERSHELL_DOCTOR__
 
 param([string]$BackendRoot)
@@ -76,10 +82,10 @@ function Stop-ProcessTree {
     $queue = New-Object System.Collections.Generic.Queue[int]
     $queue.Enqueue($RootPid)
     while ($queue.Count -gt 0) {
-        $pid = $queue.Dequeue()
-        if ($pids.Contains($pid)) { continue }
-        $pids.Add($pid)
-        Get-CimInstance Win32_Process -Filter "ParentProcessId=$pid" -ErrorAction SilentlyContinue |
+        $processId = $queue.Dequeue()
+        if ($pids.Contains($processId)) { continue }
+        $pids.Add($processId)
+        Get-CimInstance Win32_Process -Filter "ParentProcessId=$processId" -ErrorAction SilentlyContinue |
             ForEach-Object { $queue.Enqueue([int]$_.ProcessId) }
     }
 
@@ -356,12 +362,8 @@ const mysql = require("mysql2/promise");
         [Number(process.env.DOCTOR_SHOP_ID), day]
       );
     }
-    const [service] = await connection.execute(
-      "INSERT INTO services_by_barbershop (sxb_barbershop, sxb_service_name, sxb_service_duration, sxb_price) VALUES (?, ?, '00:30:00', 10000)",
-      [Number(process.env.DOCTOR_SHOP_ID), "Doctor service " + process.env.DOCTOR_RUN_ID]
-    );
     await connection.commit();
-    console.log("DOCTOR_SERVICE_ID=" + service.insertId);
+    console.log("DOCTOR_SCHEDULES_CREATED=7");
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -373,15 +375,55 @@ const mysql = require("mysql2/promise");
   process.exitCode = 1;
 });
 '@
-    $output = Invoke-DoctorNode $code @{
-        DOCTOR_SHOP_ID = $ShopId
-        DOCTOR_RUN_ID = $RunId
+  $output = Invoke-DoctorNode $code @{ DOCTOR_SHOP_ID = $ShopId }
+  if ($output -notmatch "DOCTOR_SCHEDULES_CREATED=7") {
+      throw "No se pudieron crear los horarios temporales para las pruebas."
     }
-    $match = [regex]::Match($output, "DOCTOR_SERVICE_ID=(\d+)")
-    if (!$match.Success) {
-        throw "No se pudo recuperar el servicio temporal creado para las pruebas."
-    }
-    return [int]$match.Groups[1].Value
+  return $true
+}
+
+function Set-DoctorSubscriptionActive {
+  param(
+      [string]$AdminUuid,
+      [bool]$IsActive
+  )
+  $code = @'
+const mysql = require("mysql2/promise");
+(async () => {
+  const connection = await mysql.createConnection({
+  host: process.env.DB_HOST,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  });
+  try {
+  const [result] = await connection.execute(
+    `UPDATE active_subscriptions
+     SET active_subscription_is_active = ?
+     WHERE active_subscription_admin = (
+       SELECT admin_id FROM admins WHERE admin_user = ?
+     )`,
+    [Number(process.env.DOCTOR_SUBSCRIPTION_ACTIVE), process.env.DOCTOR_ADMIN_UUID]
+  );
+  if (result.affectedRows !== 1) {
+    throw new Error("No se encontró la suscripción temporal del admin.");
+  }
+  console.log("DOCTOR_SUBSCRIPTION_ACTIVE=" + process.env.DOCTOR_SUBSCRIPTION_ACTIVE);
+  } finally {
+  await connection.end();
+  }
+})().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+'@
+  $output = Invoke-DoctorNode $code @{
+      DOCTOR_ADMIN_UUID = $AdminUuid
+      DOCTOR_SUBSCRIPTION_ACTIVE = [int]$IsActive
+  }
+  if ($output -notmatch "DOCTOR_SUBSCRIPTION_ACTIVE=$([int]$IsActive)") {
+      throw "No se pudo cambiar temporalmente el estado de la suscripción del doctor."
+  }
 }
 
 function Assert-AndActivateDoctorBarbershop {
@@ -1255,6 +1297,125 @@ function Run-Suite {
         Add-CloudinaryAsset $BarbershopProfileUrl
         Add-CloudinaryAsset $BarbershopCoverUrl
 
+        $serviceUri = "$BaseUri/api/private/business/barbershops/$BarbershopId/services"
+        Invoke-BackendTest "Crear servicio sin token" "POST" $serviceUri @{
+            service_name="Doctor service"
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon="feather:scissors"
+        } @(401) "ERROR.AUTH.MISSING_TOKEN" @{"x-app-origin"="x-business-app"} | Out-Null
+        Invoke-BackendTest "Cliente sin permiso para crear servicios" "POST" $serviceUri @{
+            service_name="No autorizado"
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon="feather:scissors"
+        } @(403) "ERROR.AUTH.ROLE_NOT_AUTHORIZED" @{
+            "Authorization"="Bearer $ClientToken"
+            "x-app-origin"="x-business-app"
+        } | Out-Null
+        Invoke-BackendTest "Crear servicio con origen incorrecto" "POST" $serviceUri @{
+            service_name="Origen incorrecto"
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon="feather:scissors"
+        } @(403) "ERROR.ORIGIN.FORBIDDEN" @{
+            "Authorization"="Bearer $BusinessToken"
+            "x-app-origin"="x-client-app"
+        } | Out-Null
+        Invoke-BackendTest "Crear servicio con id de barberia invalido" "POST" "$BaseUri/api/private/business/barbershops/no-es-id/services" @{
+            service_name="ID invalido"
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon="feather:scissors"
+        } @(400) "ERROR.BARBERSHOP.INVALID_ID" $authBusiness | Out-Null
+        Invoke-BackendTest "Crear servicio con id de barberia cero" "POST" "$BaseUri/api/private/business/barbershops/0/services" @{
+            service_name="ID cero"
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon="feather:scissors"
+        } @(400) "ERROR.BARBERSHOP.INVALID_ID" $authBusiness | Out-Null
+        Invoke-BackendTest "Crear servicio en barberia ajena o inexistente" "POST" "$BaseUri/api/private/business/barbershops/2147483647/services" @{
+            service_name="Barberia inexistente"
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon="feather:scissors"
+        } @(404) "ERROR.BARBERSHOP.NOT_FOUND" $authBusiness | Out-Null
+        Invoke-BackendTest "Crear servicio sin body" "POST" $serviceUri $null @(400) "ERROR.SERVICE.INVALID_CREATE_DATA" $authBusiness | Out-Null
+
+        $invalidServiceCases = @(
+            @{ Name="Nombre vacio"; Body=@{ service_name=" "; service_duration="00:30:00"; price=[decimal]10000; service_icon="feather:scissors" } },
+            @{ Name="Nombre sobre el limite"; Body=@{ service_name=("N" * 151); service_duration="00:30:00"; price=[decimal]10000; service_icon="feather:scissors" } },
+            @{ Name="Duracion con formato invalido"; Body=@{ service_name="Duracion invalida"; service_duration="30 minutos"; price=[decimal]10000; service_icon="feather:scissors" } },
+            @{ Name="Duracion en cero"; Body=@{ service_name="Duracion cero"; service_duration="00:00:00"; price=[decimal]10000; service_icon="feather:scissors" } },
+            @{ Name="Duracion fuera del intervalo de cinco minutos"; Body=@{ service_name="Duracion intervalo"; service_duration="00:17:00"; price=[decimal]10000; service_icon="feather:scissors" } },
+            @{ Name="Duracion con segundos"; Body=@{ service_name="Duracion segundos"; service_duration="00:30:01"; price=[decimal]10000; service_icon="feather:scissors" } },
+            @{ Name="Duracion fuera del rango horario"; Body=@{ service_name="Duracion rango"; service_duration="24:00:00"; price=[decimal]10000; service_icon="feather:scissors" } },
+            @{ Name="Precio negativo"; Body=@{ service_name="Precio negativo"; service_duration="00:30:00"; price=[decimal]-1; service_icon="feather:scissors" } },
+            @{ Name="Precio sobre el maximo"; Body=@{ service_name="Precio maximo"; service_duration="00:30:00"; price=[decimal]100000000; service_icon="feather:scissors" } },
+            @{ Name="Precio con mas de dos decimales"; Body=@{ service_name="Precio decimales"; service_duration="00:30:00"; price=[decimal]1.001; service_icon="feather:scissors" } },
+            @{ Name="Icono ausente"; Body=@{ service_name="Icono ausente"; service_duration="00:30:00"; price=[decimal]10000 } },
+            @{ Name="Icono URL no permitido"; Body=@{ service_name="Icono URL"; service_duration="00:30:00"; price=[decimal]10000; service_icon="https://example.test/icon.png" } },
+            @{ Name="Identificador de icono sobre el limite"; Body=@{ service_name="Icono largo"; service_duration="00:30:00"; price=[decimal]10000; service_icon=("a" * 81) } },
+            @{ Name="Identificador de icono con espacios"; Body=@{ service_name="Icono espacios"; service_duration="00:30:00"; price=[decimal]10000; service_icon="scissors icon" } }
+        )
+        foreach ($invalidServiceCase in $invalidServiceCases) {
+            Invoke-BackendTest "Crear servicio: $($invalidServiceCase.Name)" "POST" $serviceUri $invalidServiceCase.Body @(400) "ERROR.SERVICE.INVALID_CREATE_DATA" $authBusiness | Out-Null
+        }
+
+        $serviceData = @{
+            service_name="  Doctor API service $RunId  "
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon=" feather:scissors "
+        }
+        Set-DoctorSubscriptionActive $BusinessUuid $false
+        try {
+            Invoke-BackendTest "Crear servicio sin suscripcion activa" "POST" $serviceUri $serviceData @(403) "ERROR.SUBSCRIPTION.NOT_ACTIVE" $authBusiness | Out-Null
+        } finally {
+            Set-DoctorSubscriptionActive $BusinessUuid $true
+        }
+
+        $createdService = Invoke-BackendTest "Crear servicio en barberia inactiva" "POST" $serviceUri $serviceData @(201) "SUCCESS.SERVICES.CREATED" $authBusiness
+        $serviceId = $null
+        if ($createdService.Status -eq 201 -and $createdService.BodyObj) {
+            $createdServiceData = $createdService.BodyObj.result.service
+            $serviceId = [int]$createdServiceData.id
+        }
+        $createdServiceContractValid = $serviceId -gt 0 -and
+            $createdServiceData.name -eq "Doctor API service $RunId" -and
+            $createdServiceData.duration -eq "00:30:00" -and
+            [decimal]$createdServiceData.price -eq [decimal]10000 -and
+            $createdServiceData.icon -eq "feather:scissors"
+        $script:Results.Add([pscustomobject]@{
+            Name = "Servicio creado y campos normalizados"
+            Passed = $createdServiceContractValid
+            Status = if($createdServiceContractValid){"contrato valido"}else{"contrato invalido"}
+            ExpectedStatus = "201 con id, nombre, duracion, precio e icono"
+            ExpectedMessage = "El nombre e icono se recortan; crear no depende de activar la barberia"
+        })
+
+        Invoke-BackendTest "Rechazar servicio duplicado en barberia" "POST" $serviceUri $serviceData @(409) "ERROR.DATABASE.DUPLICATE_ENTRY" $authBusiness | Out-Null
+        $maxServiceName = "N" * 150
+        Invoke-BackendTest "Crear servicio con limites minimos y nombre maximo" "POST" $serviceUri @{
+            service_name=$maxServiceName
+            service_duration="00:05:00"
+            price=[decimal]0
+            service_icon="feather:clock"
+        } @(201) "SUCCESS.SERVICES.CREATED" $authBusiness | Out-Null
+        $maxIconIdentifier = "a" + ("b" * 79)
+        Invoke-BackendTest "Crear servicio con limites maximos de precio e icono" "POST" $serviceUri @{
+            service_name="Doctor limite superior $RunId"
+            service_duration="23:55:00"
+            price=[decimal]99999999.99
+            service_icon=$maxIconIdentifier
+        } @(201) "SUCCESS.SERVICES.CREATED" $authBusiness | Out-Null
+        Invoke-BackendTest "Rechazar servicio al exceder cuota del plan" "POST" $serviceUri @{
+            service_name="Doctor excede cuota $RunId"
+            service_duration="00:30:00"
+            price=[decimal]10000
+            service_icon="feather:scissors"
+        } @(403) "ERROR.SUBSCRIPTION.LIMIT_REACHED" $authBusiness | Out-Null
+
         $previousPrivateCode = $createdData.privateCode
         $rotationResponse = Invoke-BackendTest "Admin rota codigo privado de su barberia" "POST" "$BaseUri/api/private/business/rotateBarbershopPrivateCode/$BarbershopId" $null @(200) "SUCCESS.BARBERSHOP.PRIVATE_CODE_ROTATED" $authBusiness
         $rotatedPrivateCode = $rotationResponse.BodyObj.result.barbershop.privateCode
@@ -1317,7 +1478,10 @@ function Run-Suite {
             ExpectedMessage = "barbernow/barbershops"
         })
 
-        $serviceId = Initialize-DoctorSchedulingData $BarbershopId
+        Initialize-DoctorSchedulingData $BarbershopId | Out-Null
+        if (!$serviceId) {
+            throw "La creación del servicio por API falló; no se puede continuar con reservas."
+        }
 
         $employeeLink = Invoke-BackendTest "Vincular empleado con codigo privado vigente" "POST" "$BaseUri/api/private/employees/linkEmployeeToBarbershop" @{
             barbershop_private_code=$createdData.privateCode
@@ -1337,7 +1501,16 @@ function Run-Suite {
             } @(404) "ERROR.BARBERSHOP.NOT_FOUND" $authEmployee | Out-Null
         }
 
-        Invoke-BackendTest "Servicios disponibles para empleado vinculado" "GET" "$BaseUri/api/private/employees/getBarbershopServices" $null @(200) "SUCCESS.RESERVATIONS.RECOVERED" $authEmployee | Out-Null
+        $employeeServicesResponse = Invoke-BackendTest "Servicios disponibles para empleado vinculado" "GET" "$BaseUri/api/private/employees/getBarbershopServices" $null @(200) "SUCCESS.RESERVATIONS.RECOVERED" $authEmployee
+        $createdServiceAvailableToEmployee = $employeeServicesResponse.Status -eq 200 -and
+            @($employeeServicesResponse.BodyObj.result.barbershop_services | Where-Object { [int]$_.id -eq $serviceId }).Count -eq 1
+        $script:Results.Add([pscustomobject]@{
+            Name = "Servicio creado aparece en catalogo del empleado"
+            Passed = $createdServiceAvailableToEmployee
+            Status = if($createdServiceAvailableToEmployee){"servicio encontrado"}else{"servicio ausente"}
+            ExpectedStatus = "catalogo contiene id $serviceId"
+            ExpectedMessage = "El servicio debe poder asignarse al empleado"
+        })
         Invoke-BackendTest "Sincronizar servicio del empleado" "POST" "$BaseUri/api/private/employees/syncEmployeeServices" @{
             service_ids=@($serviceId)
         } @(200) "SUCCESS.EMPLOYEE_SERVICES.SYNCED" $authEmployee | Out-Null
@@ -1346,9 +1519,22 @@ function Run-Suite {
         Invoke-BackendTest "Unirse a barberia existente" "POST" "$BaseUri/api/private/clients/joinBarbershop" @{
             barbershop_code=$createdData.code
         } @(200) "SUCCESS.BARBERSHOP.JOINED" $authClient | Out-Null
-        Invoke-BackendTest "Perfil de barberia existente" "POST" "$BaseUri/api/private/clients/getBarbershopProfile" @{
+        $barbershopProfileResponse = Invoke-BackendTest "Perfil de barberia existente" "POST" "$BaseUri/api/private/clients/getBarbershopProfile" @{
             barbershop_code=$createdData.code
-        } @(200) "SUCCESS.BARBERSHOPS.PROFILE_RECOVERED" $authClient | Out-Null
+        } @(200) "SUCCESS.BARBERSHOPS.PROFILE_RECOVERED" $authClient
+        $publicService = @($barbershopProfileResponse.BodyObj.result.data.services | Where-Object { [int]$_.id -eq $serviceId }) | Select-Object -First 1
+        $publicServiceHasIcon = $barbershopProfileResponse.Status -eq 200 -and
+            $null -ne $publicService -and
+            $publicService.icon -eq "feather:scissors" -and
+            $publicService.duration -eq "00:30:00" -and
+            [decimal]$publicService.price -eq [decimal]10000
+        $script:Results.Add([pscustomobject]@{
+            Name = "Perfil publico expone el icono del servicio creado"
+            Passed = $publicServiceHasIcon
+            Status = if($publicServiceHasIcon){"icono y datos presentes"}else{"datos del servicio incompletos"}
+            ExpectedStatus = "servicio con icon, duration y price"
+            ExpectedMessage = "El id, icono, duracion y precio deben coincidir"
+        })
 
         $bogotaNow = [TimeZoneInfo]::ConvertTimeFromUtc(
             [DateTime]::UtcNow,
@@ -1457,7 +1643,7 @@ if ($env:BARBERSYNC_DOCTOR_MODE -eq "automatic") {
             "2" { $InteractiveMode = $false }
             "3" {
                 Write-Host ""
-                Write-Host "Cobertura: rutas publicas, auth, refresh, registro de roles, perfiles, barberias, fotos, empleados, vinculos, servicios, agenda, reservas, estados, push token y limpieza SQL/Cloudinary."
+                Write-Host "Cobertura: rutas publicas, auth, refresh, perfiles, barberias, servicios (validacion, cuota, ownership, icono y lecturas), fotos, empleados, vinculos, agenda, reservas, push token y limpieza SQL/Cloudinary."
                 continue
             }
             "4" { exit 0 }
@@ -1503,10 +1689,7 @@ try {
         Remove-Item $image -Force -ErrorAction SilentlyContinue
     }
     Write-Host ""
-    Write-Host "Pruebas finalizadas. El resumen permanece visible hasta que presione Enter." -ForegroundColor Cyan
-    if ($env:BARBERSYNC_DOCTOR_NO_PAUSE -ne "1") {
-        Read-Host "Presione Enter para cerrar"
-    }
+    Write-Host "Pruebas finalizadas. El resumen queda visible en la consola." -ForegroundColor Cyan
 }
 
 if (!$DoctorSuitePassed) { exit 1 }
