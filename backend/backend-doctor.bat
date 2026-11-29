@@ -1156,8 +1156,18 @@ function Run-Suite {
         "Authorization" = "Bearer $ClientToken"
         "x-app-origin" = "x-business-app"
     } | Out-Null
+    Invoke-BackendTest "Cliente sin permiso para consultar codigo privado" "GET" "$BaseUri/api/private/business/getBarbershopPrivateCode/1" $null @(403) "ERROR.AUTH.ROLE_NOT_AUTHORIZED" @{
+        "Authorization"="Bearer $ClientToken"
+        "x-app-origin"="x-business-app"
+    } | Out-Null
+    Invoke-BackendTest "Cliente sin permiso para rotar codigo privado" "POST" "$BaseUri/api/private/business/rotateBarbershopPrivateCode/1" $null @(403) "ERROR.AUTH.ROLE_NOT_AUTHORIZED" @{
+        "Authorization"="Bearer $ClientToken"
+        "x-app-origin"="x-business-app"
+    } | Out-Null
 
     $barbershopUri = "$BaseUri/api/private/business/createBarbershop"
+    Invoke-BackendTest "Consultar codigo privado con id invalido" "GET" "$BaseUri/api/private/business/getBarbershopPrivateCode/no-es-id" $null @(400) "ERROR.BARBERSHOP.INVALID_ID" $authBusiness | Out-Null
+    Invoke-BackendTest "Rotar codigo privado con id invalido" "POST" "$BaseUri/api/private/business/rotateBarbershopPrivateCode/no-es-id" $null @(400) "ERROR.BARBERSHOP.INVALID_ID" $authBusiness | Out-Null
     $invalidBarbershopData = @{
         barbershop_name="A"
         barbershop_phone="12"
@@ -1192,6 +1202,40 @@ function Run-Suite {
         $script:BarbershopCoverUrl = $createdData.coverUrl
         Add-CloudinaryAsset $BarbershopProfileUrl
         Add-CloudinaryAsset $BarbershopCoverUrl
+
+        $previousPrivateCode = $createdData.privateCode
+        $rotationResponse = Invoke-BackendTest "Admin rota codigo privado de su barberia" "POST" "$BaseUri/api/private/business/rotateBarbershopPrivateCode/$BarbershopId" $null @(200) "SUCCESS.BARBERSHOP.PRIVATE_CODE_ROTATED" $authBusiness
+        $rotatedPrivateCode = $rotationResponse.BodyObj.result.barbershop.privateCode
+        $rotationValid = $rotationResponse.Status -eq 200 -and
+            $rotatedPrivateCode -match "^[ABD-Z]-[0-9]{3}-[0-9ABD-Z]{3}-[0-9][0-9ABD-Z][ABD-Z]-C$BarbershopId$" -and
+            $rotatedPrivateCode -ne $previousPrivateCode
+        $script:Results.Add([pscustomobject]@{
+            Name = "Rotacion crea y persiste codigo nuevo"
+            Passed = $rotationValid
+            Status = if($rotationValid){"nuevo"}else{"no cambio"}
+            ExpectedStatus = "codigo nuevo con id correcto"
+            ExpectedMessage = "codigo anterior invalidado"
+        })
+        if ($rotationResponse.Status -eq 200) {
+            $createdData.privateCode = $rotatedPrivateCode
+            Invoke-BackendTest "Codigo nuevo disponible para QR" "GET" "$BaseUri/api/private/business/getBarbershopPrivateCode/$BarbershopId" $null @(200) "SUCCESS.BARBERSHOP.PRIVATE_CODE_RECOVERED" $authBusiness | Out-Null
+            Invoke-BackendTest "Codigo QR anterior ya no vincula empleado" "POST" "$BaseUri/api/private/employees/linkEmployeeToBarbershop" @{
+                barbershop_private_code=$previousPrivateCode
+            } @(404) "ERROR.BARBERSHOP.NOT_FOUND" $authEmployee | Out-Null
+        }
+
+        $privateCodeLookup = Invoke-BackendTest "Admin consulta codigo privado de su barberia" "GET" "$BaseUri/api/private/business/getBarbershopPrivateCode/$BarbershopId" $null @(200) "SUCCESS.BARBERSHOP.PRIVATE_CODE_RECOVERED" $authBusiness
+        $lookupMatchesCreated = $privateCodeLookup.Status -eq 200 -and
+            $privateCodeLookup.BodyObj.result.barbershop.id -eq $BarbershopId -and
+            $privateCodeLookup.BodyObj.result.barbershop.privateCode -eq $createdData.privateCode
+        $script:Results.Add([pscustomobject]@{
+            Name = "Codigo consultado corresponde a barberia creada"
+            Passed = $lookupMatchesCreated
+            Status = if($lookupMatchesCreated){"coincide"}else{"no coincide"}
+            ExpectedStatus = "id y codigo privado de la barberia"
+            ExpectedMessage = "barbershop.privateCode"
+        })
+        Invoke-BackendTest "Admin consulta barberia ajena o inexistente" "GET" "$BaseUri/api/private/business/getBarbershopPrivateCode/2147483647" $null @(404) "ERROR.BARBERSHOP.NOT_FOUND" $authBusiness | Out-Null
 
         $publicCodeValid = $createdData.code -match "^[A-Z]{3}-[0-9]{3}$"
         $privateCodeValid = $createdData.privateCode -match "^[ABD-Z]-[0-9]{3}-[0-9ABD-Z]{3}-[0-9][0-9ABD-Z][ABD-Z]-C[0-9]+$"

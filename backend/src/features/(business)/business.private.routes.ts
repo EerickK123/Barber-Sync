@@ -1,8 +1,12 @@
 import { Router } from "express";
 import createBarbershopRoute from "./create_barbershop/create_barbershop.route";
+import getBarbershopPrivateCodeRoute from "./get_barbershop_private_code/get_barbershop_private_code.route";
+import rotateBarbershopPrivateCodeRoute from "./rotate_barbershop_private_code/rotate_barbershop_private_code.route";
 
 const router = Router();
 
 router.use("/createBarbershop", createBarbershopRoute);
+router.use("/getBarbershopPrivateCode", getBarbershopPrivateCodeRoute);
+router.use("/rotateBarbershopPrivateCode", rotateBarbershopPrivateCodeRoute);
 
 export default router;

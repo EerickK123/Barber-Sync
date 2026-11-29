@@ -41,6 +41,8 @@ export const getValidationData = async (
         ],
         where: {
           reservation_barbershop: barbershopId,
+          reservation_employee:
+            (employee as { employee_id?: number } | null)?.employee_id ?? 0,
           reservation_datetime: {
             [Op.between]: [startUtc, endUtc],
           },

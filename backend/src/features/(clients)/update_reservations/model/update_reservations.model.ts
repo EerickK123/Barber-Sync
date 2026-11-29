@@ -72,10 +72,14 @@ export const getValidationDataForUpdate = async (
       ],
       where: {
         reservation_barbershop: barbershopId,
+        reservation_employee:
+          (employee as { employee_id?: number } | null)?.employee_id ?? 0,
         reservation_datetime: { [Op.between]: [startUtc, endUtc] },
         reservation_status: { [Op.in]: [1, 2] },
       },
-      ...(transaction ? { transaction } : {}),
+      ...(transaction
+        ? { transaction, lock: transaction.LOCK.UPDATE }
+        : {}),
     }),
     Schedule.findOne({
       attributes: ["schedule_open_time", "schedule_close_time"],
