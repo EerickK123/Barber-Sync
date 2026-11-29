@@ -13,9 +13,7 @@ export const createBarbershopController = async (
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
-  const files = req.files as
-    | Record<string, Express.Multer.File[]>
-    | undefined;
+  const files = req.files as Record<string, Express.Multer.File[]> | undefined;
   const profileFile = files?.barbershop_profile?.[0];
   const coverFile = files?.barbershop_cover?.[0];
 
@@ -43,8 +41,8 @@ export const createBarbershopController = async (
       );
   } catch (error) {
     await cleanupBarbershopUploads(
-      [profileFile, coverFile].filter(
-        (file): file is Express.Multer.File => Boolean(file),
+      [profileFile, coverFile].filter((file): file is Express.Multer.File =>
+        Boolean(file),
       ),
     );
     next(error);
