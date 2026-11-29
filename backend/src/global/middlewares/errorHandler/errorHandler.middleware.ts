@@ -75,8 +75,16 @@ const logServerError = (req: Request, err: any, statusCode: number): void => {
 const sequelizeErrorHandler: ErrorResolver = (err) =>
   SEQUELIZE_ERRORS.get(err.name) ?? null;
 
-const multerErrorHandler: ErrorResolver = (err) =>
-  err.name === "MulterError" ? INVALID_FILE_ERROR : null;
+const multerErrorHandler: ErrorResolver = (err) => {
+  if (err.name !== "MulterError") return null;
+  if (err.code === "LIMIT_FILE_SIZE") {
+    return {
+      statusCode: 413,
+      message: "ERROR.MULTER.FILE_TOO_LARGE",
+    };
+  }
+  return INVALID_FILE_ERROR;
+};
 
 const isAppError = (err: any): boolean =>
   typeof err.message === "string" && err.message.startsWith("ERROR.");

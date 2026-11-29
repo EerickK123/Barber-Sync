@@ -13,6 +13,11 @@ export const BarbershopGallery: ModelDefined<BarbershopGalleryAttributes, {}> =
       },
       gallery_barbershop: { type: DataTypes.INTEGER, allowNull: false },
       gallery_url: { type: DataTypes.STRING(255), allowNull: false },
+      gallery_media_type: {
+        type: DataTypes.ENUM("photo", "video"),
+        allowNull: false,
+        defaultValue: "photo",
+      },
       gallery_caption: { type: DataTypes.STRING(150), allowNull: true },
       gallery_created_at: { type: DataTypes.DATE, defaultValue: DataTypes.NOW },
     },

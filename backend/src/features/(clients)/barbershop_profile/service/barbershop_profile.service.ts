@@ -58,14 +58,26 @@ const formatBarbershopInfo = (
   address: data.barbershop_address,
   code: data.barbershop_code,
   description: data.barbershop_description,
-  tier: data.barbershop_tier,
+  tier: data.Admin.ActiveSubscription.SubTier.sub_tier_id,
   cover: data.barbershop_cover_url,
   avatar: data.barbershop_profile_url,
   gallery: mapGalleryUrls(data.Gallery),
+  gallery_media: mapGalleryMedia(data.Gallery),
 });
 
 const mapGalleryUrls = (gallery: IBarbershopFullResponse["Gallery"] = []): string[] =>
-  gallery.map((item) => item.gallery_url);
+  gallery
+    .filter((item) => item.gallery_media_type === "photo")
+    .map((item) => item.gallery_url);
+
+const mapGalleryMedia = (
+  gallery: IBarbershopFullResponse["Gallery"] = [],
+) =>
+  gallery.map((item) => ({
+    id: item.gallery_id,
+    url: item.gallery_url,
+    mediaType: item.gallery_media_type,
+  }));
 
 const calculateSlots = (open: string, close: string): number =>
   Dayjs(close, "HH:mm").diff(Dayjs(open, "HH:mm"), "minute") / 5;

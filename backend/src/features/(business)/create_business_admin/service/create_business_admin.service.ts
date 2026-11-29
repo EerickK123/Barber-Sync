@@ -6,7 +6,10 @@ import { authService } from "../../../(global)/auth/service/auth.service";
 import { authDTO } from "../../../(global)/auth/types/auth.types";
 import { throwErrorHelper } from "../../../../global/helpers";
 import { AppOrigin, UserRole } from "../../../../global/types/global-types";
-import { insertAdmin } from "../model/create_business_admin.model";
+import {
+  createInitialSubscription,
+  insertAdmin,
+} from "../model/create_business_admin.model";
 import { createAdminDTO } from "../types/create_business_admin.types";
 import { v4 as uuidv4 } from "uuid";
 import { db_pool } from "../../../../global/db/config/db-config";
@@ -45,7 +48,9 @@ export const createAdminService = async (
       throwErrorHelper("ERROR.ADMIN.USER_UUID_NOT_FOUND", 500);
     }
 
-    await insertAdmin(userUuid, admin_phone_alt, transaction);
+    const admin = await insertAdmin(userUuid, admin_phone_alt, transaction);
+    const adminId = admin.getDataValue("admin_id") as number;
+    await createInitialSubscription(adminId, transaction);
     await transaction.commit();
   } catch (error) {
     try {

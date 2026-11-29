@@ -28,15 +28,10 @@ export const Barbershop: ModelDefined<BarbershopAttributes, {}> =
       barbershop_description: { type: DataTypes.STRING(500), allowNull: true },
       barbershop_cover_url: { type: DataTypes.STRING(255), allowNull: true },
       barbershop_profile_url: { type: DataTypes.STRING(255), allowNull: true },
-      barbershop_tier: {
-        type: DataTypes.TINYINT,
-        allowNull: false,
-        defaultValue: 1,
-      },
       barbershop_is_active: {
         type: DataTypes.BOOLEAN,
         allowNull: false,
-        defaultValue: true,
+        defaultValue: false,
       },
     },
     { tableName: "barbershops", timestamps: false },

@@ -7,12 +7,30 @@ export const findBarbershopById = async (
   transaction?: Transaction,
 ) => {
   return await Barbershop.findByPk(id, {
-    attributes: ["barbershop_id", "barbershop_private_code"],
+    attributes: [
+      "barbershop_id",
+      "barbershop_private_code",
+      "barbershop_admin",
+    ],
     ...(transaction
       ? { transaction, lock: transaction.LOCK.UPDATE }
       : {}),
   });
 };
+
+export const findEmployeeLink = async (
+  barbershopId: number,
+  employeeUuid: string,
+  transaction?: Transaction,
+) =>
+  Employee.findOne({
+    where: {
+      employee_barbershop: barbershopId,
+      employee_user: employeeUuid,
+    },
+    attributes: ["employee_id"],
+    ...(transaction ? { transaction } : {}),
+  });
 
 export const updateBarbershopPrivateCode = async (
   id: number,

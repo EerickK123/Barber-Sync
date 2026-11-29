@@ -1,4 +1,6 @@
+import { Transaction } from "sequelize";
 import {
+  findEmployeeLink,
   findBarbershopById,
   updateBarbershopPrivateCode,
   linkEmployeeToBarbershop,
@@ -7,6 +9,7 @@ import {
   generateBarbershopPrivateCode,
   throwErrorHelper,
 } from "../../../../global/helpers";
+import { assertSubscriptionFeature } from "../../../../global/helpers/subscription/subscription.helper";
 import { db_pool } from "../../../../global/db/config/db-config";
 
 
@@ -26,8 +29,26 @@ export const joinEmployeeByPrivateCodeService = async (
       !barbershop ||
       barbershop.getDataValue("barbershop_private_code") !== private_code
     ) {
-      throwErrorHelper("ERROR.BARBERSHOP.NOT_FOUND", 404);
+      return throwErrorHelper("ERROR.BARBERSHOP.NOT_FOUND", 404);
     }
+
+    const alreadyLinked = await findEmployeeLink(
+      barbershop_id,
+      employee_uuid,
+      transaction,
+    );
+    if (alreadyLinked) {
+      return throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
+    }
+
+    await assertSubscriptionFeature(
+      {
+        adminId: barbershop.getDataValue("barbershop_admin") as number,
+        barbershopId: barbershop_id,
+      },
+      "employees",
+      { transaction },
+    );
 
     const created = await linkEmployeeToBarbershop(
       barbershop_id,
@@ -35,20 +56,26 @@ export const joinEmployeeByPrivateCodeService = async (
       transaction,
     );
     if (!created) {
-      await transaction.rollback();
-      throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
+      return throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
     }
 
     await rotatePrivateCode(barbershop_id, transaction);
     await transaction.commit();
     return created;
   } catch (error) {
-    await transaction.rollback().catch(() => undefined);
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error(
+        "No se pudo revertir el vínculo del empleado:",
+        rollbackError,
+      );
+    }
     throw error;
   }
 };
 
-const rotatePrivateCode = async (id: number, transaction: any) => {
+const rotatePrivateCode = async (id: number, transaction: Transaction) => {
   const newCode = generateBarbershopPrivateCode(id);
   await updateBarbershopPrivateCode(id, newCode, transaction);
 };

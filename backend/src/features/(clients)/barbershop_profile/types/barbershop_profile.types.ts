@@ -13,7 +13,8 @@ export interface IBarbershopService {
 
 export interface IBarbershopGallery {
   gallery_id: number;
-  gallery_url: string; 
+  gallery_url: string;
+  gallery_media_type: "photo" | "video";
 }
 
 export interface IEmployeeSkill {
@@ -66,9 +67,15 @@ export interface IBarbershopFullResponse {
   barbershop_address: string;
   barbershop_code: string;
   barbershop_description: string | null;
-  barbershop_tier: number;
   barbershop_cover_url: string | null;
   barbershop_profile_url: string | null;
+  Admin: {
+    ActiveSubscription: {
+      SubTier: {
+        sub_tier_id: number;
+      };
+    };
+  };
   Schedules: ISchedule[];
   BarbershopServices: IBarbershopService[];
   Employees: IEmployeeDetail[];
@@ -90,6 +97,11 @@ export interface IBarbershopInfoOutput {
   cover: string | null;
   avatar: string | null;
   gallery: string[]; // 🔴 Array de strings ordenados de URLs directo en info
+  gallery_media: Array<{
+    id: number;
+    url: string;
+    mediaType: "photo" | "video";
+  }>;
 }
 
 export interface ICalendarReservation {

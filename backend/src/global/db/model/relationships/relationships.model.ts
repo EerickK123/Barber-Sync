@@ -17,6 +17,8 @@ import {
   RefreshToken,
   NotificationToken,
   NotificationPreference,
+  SubTier,
+  ActiveSubscription,
 } from "../index";
 
 export const setupAssociations = () => {
@@ -37,6 +39,23 @@ export const setupAssociations = () => {
     as: "ManagedBarbershops",
   });
   Barbershop.belongsTo(Admin, { foreignKey: "barbershop_admin", as: "Admin" });
+
+  Admin.hasOne(ActiveSubscription, {
+    foreignKey: "active_subscription_admin",
+    as: "ActiveSubscription",
+  });
+  ActiveSubscription.belongsTo(Admin, {
+    foreignKey: "active_subscription_admin",
+    as: "Admin",
+  });
+  SubTier.hasMany(ActiveSubscription, {
+    foreignKey: "active_subscription_tier",
+    as: "ActiveSubscriptions",
+  });
+  ActiveSubscription.belongsTo(SubTier, {
+    foreignKey: "active_subscription_tier",
+    as: "SubTier",
+  });
 
   // --- BARBERSHOP GALLERY ---
   Barbershop.hasMany(BarbershopGallery, {

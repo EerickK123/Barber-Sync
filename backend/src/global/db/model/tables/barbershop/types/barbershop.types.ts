@@ -9,6 +9,5 @@ export interface BarbershopAttributes {
   barbershop_description?: string | null;
   barbershop_cover_url?: string | null;
   barbershop_profile_url?: string | null;
-  barbershop_tier?: number;
   barbershop_is_active?: boolean;
 }

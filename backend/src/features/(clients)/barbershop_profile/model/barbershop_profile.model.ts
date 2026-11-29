@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import {
+  Admin,
   Barbershop,
   Schedule,
   ServiceByBarbershop,
@@ -9,6 +10,8 @@ import {
   Reservation,
   Status,
   BarbershopGallery,
+  ActiveSubscription,
+  SubTier,
 } from "../../../../global/db/model";
 import { IBarbershopFullResponse } from "../types/barbershop_profile.types";
 
@@ -24,6 +27,29 @@ export const getFullBarbershopDataByCode = async (
     },
     include: [
       {
+        model: Admin,
+        as: "Admin",
+        required: true,
+        attributes: ["admin_id"],
+        include: [
+          {
+            model: ActiveSubscription,
+            as: "ActiveSubscription",
+            required: true,
+            attributes: ["active_subscription_id"],
+            where: { active_subscription_is_active: true },
+            include: [
+              {
+                model: SubTier,
+                as: "SubTier",
+                required: true,
+                attributes: ["sub_tier_id"],
+              },
+            ],
+          },
+        ],
+      },
+      {
         model: Schedule,
         as: "Schedules",
         required: false,
@@ -37,7 +63,7 @@ export const getFullBarbershopDataByCode = async (
         model: BarbershopGallery,
         as: "Gallery",
         required: false,
-        attributes: ["gallery_id", "gallery_url"],
+        attributes: ["gallery_id", "gallery_url", "gallery_media_type"],
       },
       {
         model: ServiceByBarbershop,

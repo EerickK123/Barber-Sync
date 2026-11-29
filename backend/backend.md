@@ -89,7 +89,7 @@ En general cada feature agrupa `route`, `validator`, `controller`, `service`, `m
 - `appOriginMiddleware` (`global/middlewares/appOrigin/appOrigin.Middleware.ts`): valida `x-app-origin` contra enum/lista, 403 `ERROR.ORIGIN.FORBIDDEN` si falta/no coincide y guarda valor en `req.appContext`. No inspecciona el HTTP `Origin`.
 - `roleRequiredMiddleware`: requiere usuario autenticado y compara rol por igualdad; 401 `ERROR.AUTH.MISSING_USER` o 403 `ERROR.AUTH.ROLE_NOT_AUTHORIZED`.
 - `globalErrorHandler`: si headers enviados delega a Express; luego resuelve Sequelize, Multer, `ERROR.*`, errores HTTP de librerías 4xx y fallback. Loguea status >=500.
-- `global/middlewares/index.ts` reexporta los anteriores.
+- `global/middlewares/index.ts` reexporta auth, origen, rol, suscripción y error.
 
 `ApiResponse<T>` y `createResponseHelper` producen `{success,result,message}`. Los errores usuales usan `success:false`, `result:{}`; hay excepciones documentadas debajo. Éxito suele HTTP 200; altas HTTP 201. Validadores que llaman `res.json` no pasan por el manejador global.
 
@@ -98,7 +98,8 @@ En general cada feature agrupa `route`, `validator`, `controller`, `service`, `m
 | Sequelize UniqueConstraint | 409 | `ERROR.DATABASE.DUPLICATE_ENTRY` |
 | Sequelize Validation | 400 | `ERROR.DATABASE.VALIDATION_FAILED` |
 | Sequelize Connection | 503 | `ERROR.DATABASE.CONNECTION_LOST` |
-| `MulterError` | 400 | `ERROR.MULTER.INVALID_FILE` |
+| `MulterError` por archivo excesivo | 413 | `ERROR.MULTER.FILE_TOO_LARGE` |
+| Otros `MulterError` | 400 | `ERROR.MULTER.INVALID_FILE` |
 | App error cuyo mensaje empieza `ERROR.` | `err.status` o 500 | mensaje del error |
 | Error de librería con status/statusCode 4xx | mismo status | `ERROR.REQUEST.INVALID` |
 | Otros | 500 | `ERROR.INTERNAL_SERVER` |
@@ -216,7 +217,7 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 | `create_client` | Controller extrae JSON multipart/wrapper, origen/UA/avatar, responde tokens y limpia Cloudinary ante error. Service crea User rol client y fila Client en una transacción, luego autentica. | Model `insertClient(uuid, transaction)`; validator aplica schema común y limpia archivo en error; types reutilizados de create_user; route POST `/` con Multer `user_avatar`. |
 | `client_profile` | Controller toma uuid JWT; service da 404 si falta y mapea name/lastName/email/avatar/phone. | Model consulta User por uuid y atributos perfil; types de respuesta persistida/salida; sin validator; GET `/`. |
 | `get_barbershops_by_client` | Controller uuid→lista; service pasa llamada. | Model barberías activas relacionadas por BarbershopByClient; sin validator/types propios; GET `/`. |
-| `barbershop_profile` | Controller body code + uuid; service arma perfil, servicios, staff y calendario 21 días desde lunes Bogotá; separa reservas propias. | Model eager-load barbería activa, Schedule, Gallery, servicios, Employee activo, skills y reservas status 1 del rango; validator regex AAA-000; types ORM/output; POST `/`. |
+| `barbershop_profile` | Controller body code + uuid; service arma perfil, servicios, staff y calendario 21 días desde lunes Bogotá; separa reservas propias. | Model eager-load barbería activa, Schedule, Gallery incluyendo tipo de medio, servicios, Employee activo, skills y reservas status 1 del rango; conserva `gallery` como URLs y agrega `gallery_media` con id/url/tipo; validator regex AAA-000; POST `/`. |
 | `create_reservation` | Controller lee `reservation_info`; service abre transacción, bloquea la fila del empleado, valida fecha Bogotá, slots de 5 min, horario, existencia, employee-service y solapamiento, e inserta dentro de la misma transacción. | Model bloquea el empleado antes de leer reservas y carga horario/servicio/barbería y relación de servicio dentro de la transacción; validator body Zod; types `ICreateReservationData`; POST `/`. |
 | `get_client_reservations` | Controller parsea query y defaults; service status default 1, orden ASC para status 1 y DESC en otros, paginación/map output. | Model `findAndCountAll` y relaciones Status/Barbershop/Service/Employee/User; validator status 1–4 y page/limit dígitos; types response/filtros; GET `/`. |
 | `join_barbershop` | Controller UUID/code; service traduce no encontrada a 404 y repetida a 409. | Model busca barbería y `findOrCreate` BXC; validator regex AAA-000; DTO con code y uuid; POST `/`. |
@@ -230,7 +231,7 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 | Feature | Controller / service | Model, validator, types y route |
 |---|---|---|
 | `create_employee` | Controller extrae data/avatar y emite tokens; service crea User rol Employee y ejecuta auth; no crea Employee profile. | Usa `create_user`; validator reutiliza schema y wrapper `create_client_data`; no tipos/model propios; POST `/` con Multer. |
-| `link_employee_to_barbershop` | Controller UUID + código; service extrae barbería desde sufijo `-C`, valida, enlaza Employee y rota el código privado con generador compartido basado en `crypto.randomInt`. | Model lee Barbería, crea Employee y actualiza código; validator regex privada; sin types propios; POST `/`. |
+| `link_employee_to_barbershop` | Controller UUID + código; middleware valida el cupo de empleados del plan compartido del admin y el service repite la verificación bajo transacción antes de enlazar Employee y rotar el código privado. | Model lee Barbería, crea Employee y actualiza código; validator regex privada; sin types propios; POST `/`. |
 | `get_barbershop_services` | Controller obtiene UUID; service proyecta `{id,name}`. | Model localiza empleado activo y servicios de barbería; types `IBarbershopService`/`IServiceOutput`; sin validator; GET `/`. |
 | `sync_employee_services` | Controller recibe `service_ids`; service valida pertenencia a barbería y sincroniza. | Model obtiene empleado, cuenta IDs válidos, borra anteriores y bulk-create; validator array no vacío de positivos; sin types propios; POST `/`. |
 | `onboarding_status` | Controller UUID; service calcula `barbershopJoined` y `syncServices`. | Model busca empleado activo y cuenta skills; no validator/types. El service está en `service/onboarding_status.model.ts`; GET `/`. |
@@ -239,11 +240,12 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 
 ### `(business)`
 
-- `create_business_admin`: subrouter interno declara POST `/` (avatar+validator+controller); `business.public.routes.ts` lo monta en `/register`. Controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User rol BusinessAdmin y fila Admin en una transacción, luego autentica; model inserta Admin; types extienden createUserDTO. El router `business.public.routes.ts` no se monta desde `features.public.routes.ts`; no llega al router principal.
-- `create_barbershop`: route multipart, validator y controller crean barbería con fotos opcionales; service obtiene el admin desde el UUID del JWT, crea códigos y fila dentro de una transacción y limpia uploads ante errores.
+- `create_business_admin`: subrouter interno declara POST `/` (avatar+validator+controller); controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User, Admin y la suscripción Inicial/Prueba del admin en una transacción, luego autentica; model inserta Admin; types extienden createUserDTO.
+- `create_barbershop`: route multipart, middleware valida el máximo de barberías del plan del admin antes de procesar uploads; el service vuelve a comprobar el límite bajo bloqueo transaccional, crea códigos y barbería inactiva, y limpia uploads ante errores. Todas las barberías del admin comparten su suscripción.
+- `upload_barbershop_gallery`: POST `/barbershops/:barbershop_id/gallery/photos` y `/videos`, campo multipart `gallery_file`. Comprueba propiedad y cuota antes de subir; acepta JPEG/PNG/WebP (5 MiB) y MP4/MOV/WebM (25 MiB), exige coincidencia extensión/MIME y restringe los formatos detectados por Cloudinary. El storage transmite directamente a Cloudinary, transforma con calidad automática y límite 1080×1080; la duración real de video se verifica con metadata de Cloudinary antes de insertar, dentro de una transacción. Si falla la persistencia, elimina el asset remoto. La galería pública conserva `gallery` (array URL) y agrega `gallery_media` con tipo para compatibilidad.
 - `get_barbershop_private_code`: GET `/:barbershop_id`; valida ID positivo y devuelve `{id,name,privateCode}` sólo cuando esa barbería pertenece al BusinessAdmin autenticado.
 - `rotate_barbershop_private_code`: POST `/:barbershop_id`; valida propiedad, bloquea la barbería dentro de una transacción, genera un código con reintento ante colisión y reemplaza el anterior.
-- `business.private.routes.ts`: monta creación, consulta y rotación del código privado; `features.private.routes.ts` restringe el subrouter a `x-business-app` y `BusinessAdmin`.
+- `business.private.routes.ts`: monta creación, consulta/rotación del código privado y carga de galería; `features.private.routes.ts` restringe el subrouter a `x-business-app` y `BusinessAdmin`.
 
 ## 9. Archivos globales y de entrada
 
@@ -261,16 +263,17 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 - `global/helpers/index.ts`: barrel de helpers.
 - `global/helpers/error/error.helper.ts`: `throwErrorHelper(message,status)` crea Error y adjunta status.
 - `global/helpers/response/api.response.helper.ts`: `createResponseHelper` construye envelope.
-- `global/middlewares/index.ts`: barrel de auth/origin/role/error.
+- `global/middlewares/index.ts`: barrel de auth/origin/role/suscripción/error.
 - `global/middlewares/auth/auth.middleware.ts`: Bearer y verificación JWT, crea contexto de usuario.
 - `global/middlewares/appOrigin/appOrigin.Middleware.ts`: whitelist `x-app-origin`, asigna contexto.
 - `global/middlewares/roleRequired/roleRequired.middleware.ts`: rol exacto.
+- `global/middlewares/subscriptionLimit/subscriptionLimit.middleware.ts`: valida capacidad del plan vigente del admin; incluye resolutores para el admin autenticado, una barbería propia (comprueba propiedad) y el vínculo de empleados; sirve para barberías, empleados, servicios y medios de galería. El endpoint de video precomprueba cupo y confirma la duración verificada por Cloudinary en el service transaccional.
 - `global/middlewares/errorHandler/errorHandler.middleware.ts`: resolución, status, envelope y logging.
 
 ### Librerías compartidas y cron
 
 - `global/lib/dayjs/index.ts`: plugins duration/isBetween/customParseFormat/utc/timezone; locale español y zona predeterminada `America/Bogota`.
-- `global/lib/multer/index.ts`: Cloudinary se configura al importar; max size 5 MiB; carpetas/transforms por `user_avatar`, `coverPic`, `gallery`; allowed formats jpg/jpeg/png/webp; filter compara extensión y MIME.
+- `global/lib/multer/index.ts`: Cloudinary se configura al importar; upload general con límite 5 MiB y filtro MIME/extensión de imagen. `gallery-upload.ts` transmite archivos con `pipeline` a Cloudinary sin almacenarlos completos en memoria; fija límites por tipo y transformaciones de compresión.
 - `global/cron/start/start.cron.ts`: inicia job horario; declara diario pero llamada comentada.
 - `global/cron/tasks/index.ts`: reexporta tarea horaria.
 - `global/cron/tasks/hourly/hourly.tasks.ts`: completa reservas pendientes vencidas.
@@ -293,9 +296,11 @@ Los tipos siguientes son los `DataTypes` declarados; NN = `allowNull:false`, AI 
 | `Role` / `role` | `role_id` INTEGER PK AI; `role_name` STRING(100) NN unique. |
 | `Admin` / `admins` | `admin_id` INTEGER PK AI; `admin_user` STRING(36) NN unique; `admin_phone_alt` STRING(20) nullable. |
 | `Client` / `clients` | `client_id` INTEGER PK AI; `client_user` STRING(36) NN unique. |
-| `Barbershop` / `barbershops` | `barbershop_id` INTEGER PK AI; `barbershop_admin` INTEGER NN; `barbershop_name` STRING(150) NN; `barbershop_phone` STRING(20) NN; `barbershop_code` STRING(50) NN unique; `barbershop_private_code` STRING(50) NN unique; `barbershop_address` STRING(200) NN; `barbershop_description` STRING(500) nullable; `barbershop_cover_url`, `barbershop_profile_url` STRING(255) nullable; `barbershop_tier` TINYINT NN default 1; `barbershop_is_active` BOOLEAN NN default true. |
+| `Barbershop` / `barbershops` | `barbershop_id` INTEGER PK AI; `barbershop_admin` INTEGER NN; `barbershop_name` STRING(150) NN; `barbershop_phone` STRING(20) NN; `barbershop_code` STRING(50) NN unique; `barbershop_private_code` STRING(50) NN unique; `barbershop_address` STRING(200) NN; `barbershop_description` STRING(500) nullable; `barbershop_cover_url`, `barbershop_profile_url` STRING(255) nullable; `barbershop_is_active` BOOLEAN NN default false. El tier no se almacena en esta tabla. |
+| `SubTier` / `sub_tiers` | `sub_tier_id` TINYINT PK manual (0–3); `sub_tier_name` STRING(50) NN unique; `sub_tier_price` DECIMAL(10,2) NN; máximos NN para barberías/admin, fotos, videos, empleados y servicios; duración máxima de videos de galería y portada; permiso de video para portada. Catálogo de límites y precios mensuales en COP. |
+| `ActiveSubscription` / `active_subscriptions` | `active_subscription_id` INTEGER PK AI; `active_subscription_admin` INTEGER NN unique; `active_subscription_tier` TINYINT NN; `active_subscription_is_active` BOOLEAN NN default true; `active_subscription_started_at` DATE NN default NOW. Representa la única suscripción vigente por admin, compartida por todas sus barberías; no mantiene historial. |
 | `BarbershopByClient` / `barbershops_by_client` | `bxc_id` INTEGER PK AI; `bxc_barbershop` INTEGER NN; `bxc_client` STRING(36) NN. |
-| `BarbershopGallery` / `barbershop_gallery` | `gallery_id` INTEGER PK AI; `gallery_barbershop` INTEGER NN; `gallery_url` STRING(255) NN; `gallery_caption` STRING(150) nullable; `gallery_created_at` DATE default NOW. |
+| `BarbershopGallery` / `barbershop_gallery` | `gallery_id` INTEGER PK AI; `gallery_barbershop` INTEGER NN; `gallery_url` STRING(255) NN; `gallery_media_type` ENUM(`photo`,`video`) NN default `photo`; `gallery_caption` STRING(150) nullable; `gallery_created_at` DATE default NOW. |
 | `Employee` / `employees` | `employee_id` INTEGER PK AI; `employee_barbershop` INTEGER NN; `employee_user` STRING(36) NN; `employee_is_active` BOOLEAN NN default true. |
 | `Schedule` / `schedule` | `schedule_id` INTEGER PK AI; `schedule_barbershop` INTEGER NN; `schedule_day_of_week` INTEGER NN; `schedule_open_time`, `schedule_close_time` TIME NN. |
 | `ServiceByBarbershop` / `services_by_barbershop` | `sxb_id` INTEGER PK AI; `sxb_barbershop` INTEGER NN; `sxb_service_name` STRING(150) NN; `sxb_service_duration` TIME NN; `sxb_price` DECIMAL(10,2) NN default 0.0. |
@@ -314,7 +319,8 @@ Relaciones visibles en `setupAssociations()`:
 
 - Role `hasMany` User por `user_role`; User `belongsTo` Role (alias `Role`).
 - User `hasOne` Admin (`AdminProfile`) y Client (`ClientProfile`); ambos perfiles `belongsTo` User (`User`).
-- Admin `hasMany` Barbershop (`ManagedBarbershops`); Barbershop `belongsTo` Admin (`Admin`).
+- Admin `hasMany` Barbershop (`ManagedBarbershops`) y `hasOne` ActiveSubscription (`ActiveSubscription`); Barbershop `belongsTo` Admin (`Admin`).
+- ActiveSubscription `belongsTo` Admin (`Admin`) y SubTier (`SubTier`); SubTier `hasMany` ActiveSubscription (`ActiveSubscriptions`). El tier de una barbería se obtiene por `Barbershop → Admin → ActiveSubscription → SubTier`.
 - Barbershop `hasMany` Gallery (`Gallery`), BXC (`BarbershopClients`), Employee (`Employees`), Schedule (`Schedules`), ServiceByBarbershop (`BarbershopServices`) y Reservation (`BarbershopReservations`).
 - Gallery/Schedule/ServiceByBarbershop/Employee/Reservation pertenecen a Barbería mediante sus FK; alias según asociaciones: `Barbershop`, salvo cuando no se especifica alias.
 - User `hasMany` BXC (`VisitedBarbershops`); BXC `belongsTo` User como `Client`.
@@ -347,14 +353,14 @@ Literales únicos de `src`; algunos pertenecen a features no montadas/incompleta
 
 - **ADMIN / CLIENT / usuario:** `ERROR.ADMIN.USER_UUID_NOT_FOUND`, `ERROR.CLIENT.BOTH_PASSWORDS_REQUIRED`, `ERROR.CLIENT.INVALID_CURRENT_PASSWORD`, `ERROR.CLIENT.INVALID_JSON_FORMAT`, `ERROR.CLIENT.INVALID_UPDATE_DATA`, `ERROR.CLIENT.PROFILE_NOT_FOUND`, `ERROR.CLIENT.UPDATE_FAILED_OR_NOT_FOUND`, `ERROR.CLIENT.USER_NOT_FOUND`, `ERROR.CLIENT.USER_UUID_NOT_FOUND`, `ERROR.CREATE_ADMIN.INVALID_DATA`, `ERROR.CREATE_CLIENT.INVALID_DATA`, `ERROR.CREATE_USER.EMAIL_ALREADY_EXISTS`.
 - **AUTH / ORIGIN / sesión:** `ERROR.AUTH.INVALID_CREDENTIALS`, `ERROR.AUTH.INVALID_DATA`, `ERROR.AUTH.INVALID_TOKEN`, `ERROR.AUTH.INVALID_TOKEN_FORMAT`, `ERROR.AUTH.MISSING_JWT_SECRET_KEY`, `ERROR.AUTH.MISSING_TOKEN`, `ERROR.AUTH.MISSING_USER`, `ERROR.AUTH.ROLE_NOT_AUTHORIZED`, `ERROR.AUTH.TOKEN_EXPIRED`, `ERROR.LOGIN.SERVER_ENV_MISSING`, `ERROR.ORIGIN.FORBIDDEN`, `ERROR.REFRESH.INVALID_DATA`, `ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN`, `ERROR.REFRESH.USER_NOT_FOUND`, `ERROR.SERVER.ENV_MISSING`.
-- **Barbería / empleado / servicio:** `ERROR.BARBERSHOP.ALREADY_JOINED`, `ERROR.BARBERSHOP.CLOSED_DAY`, `ERROR.BARBERSHOP.INVALID_ID`, `ERROR.BARBERSHOP.NOT_FOUND`, `ERROR.BARBERSHOP_PROFILE.INVALID_DATA`, `ERROR.EMPLOYEE.ALREADY_LINKED`, `ERROR.EMPLOYEE.NOT_FOUND`, `ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE`, `ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE`, `ERROR.EMPLOYEE_AGENDA.INVALID_DATA`, `ERROR.JOIN_BARBERSHOP.INVALID_DATA`, `ERROR.SERVICE.INVALID_DURATION`, `ERROR.SERVICE.NOT_FOUND`, `ERROR.SERVICES.INVALID_FOR_BARBERSHOP`, `ERROR.SYNC_SERVICES.INVALID_DATA`.
-- **DB / HTTP / archivos:** `ERROR.DATABASE.CONNECTION_LOST`, `ERROR.DATABASE.DUPLICATE_ENTRY`, `ERROR.DATABASE.VALIDATION_FAILED`, `ERROR.INTERNAL_SERVER`, `ERROR.MULTER.INVALID_FILE`, `ERROR.MULTER.INVALID_FILE_TYPE`, `ERROR.REQUEST.INVALID`.
+- **Barbería / empleado / servicio / suscripción / galería:** `ERROR.BARBERSHOP.ALREADY_JOINED`, `ERROR.BARBERSHOP.CLOSED_DAY`, `ERROR.BARBERSHOP.INVALID_ID`, `ERROR.BARBERSHOP.NOT_FOUND`, `ERROR.BARBERSHOP_GALLERY.ASSET_CLEANUP_FAILED`, `ERROR.BARBERSHOP_GALLERY.FILE_REQUIRED`, `ERROR.BARBERSHOP_GALLERY.SAVE_FAILED`, `ERROR.BARBERSHOP_GALLERY.UPLOAD_FAILED`, `ERROR.BARBERSHOP_PROFILE.INVALID_DATA`, `ERROR.EMPLOYEE.ALREADY_LINKED`, `ERROR.EMPLOYEE.NOT_FOUND`, `ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE`, `ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE`, `ERROR.EMPLOYEE_AGENDA.INVALID_DATA`, `ERROR.JOIN_BARBERSHOP.INVALID_DATA`, `ERROR.SERVICE.INVALID_DURATION`, `ERROR.SERVICE.NOT_FOUND`, `ERROR.SERVICES.INVALID_FOR_BARBERSHOP`, `ERROR.SUBSCRIPTION.FEATURE_NOT_INCLUDED`, `ERROR.SUBSCRIPTION.INVALID_REQUESTED_COUNT`, `ERROR.SUBSCRIPTION.INVALID_SCOPE`, `ERROR.SUBSCRIPTION.LIMIT_REACHED`, `ERROR.SUBSCRIPTION.NOT_ACTIVE`, `ERROR.SUBSCRIPTION.VIDEO_METADATA_REQUIRED`, `ERROR.SUBSCRIPTION.VIDEO_DURATION_LIMIT_EXCEEDED`, `ERROR.SYNC_SERVICES.INVALID_DATA`.
+- **DB / HTTP / archivos:** `ERROR.DATABASE.CONNECTION_LOST`, `ERROR.DATABASE.DUPLICATE_ENTRY`, `ERROR.DATABASE.VALIDATION_FAILED`, `ERROR.INTERNAL_SERVER`, `ERROR.MULTER.FILE_TOO_LARGE`, `ERROR.MULTER.INVALID_FILE`, `ERROR.MULTER.INVALID_FILE_CONTENT`, `ERROR.MULTER.INVALID_FILE_TYPE`, `ERROR.REQUEST.INVALID`.
 - **Push token:** `ERROR.PUSH_TOKEN.INVALID_DATA`.
 - **Reservas:** `ERROR.RESERVATION.BEFORE_OPENING`, `ERROR.RESERVATION.CANCELLATION_TIME_EXPIRED`, `ERROR.RESERVATION.INVALID_DATA`, `ERROR.RESERVATION.INVALID_DATE`, `ERROR.RESERVATION.INVALID_ID`, `ERROR.RESERVATION.INVALID_PAST_DATE`, `ERROR.RESERVATION.INVALID_SLOT_INTERVAL`, `ERROR.RESERVATION.NO_DATA_PROVIDED`, `ERROR.RESERVATION.NOT_FOUND_OR_NOT_PENDING`, `ERROR.RESERVATION.NOT_FOUND_OR_UNAUTHORIZED`, `ERROR.RESERVATION.NOT_MODIFIABLE`, `ERROR.RESERVATION.OUT_OF_SCHEDULE_LIMITS`, `ERROR.RESERVATION.TIME_SLOT_OVERLAP`, `ERROR.RESERVATIONS.INVALID_QUERY_PARAMS`.
 
 ### Éxitos
 
-`SUCCESS.ADMIN.CREATED`, `SUCCESS.BARBERSHOP.JOINED`, `SUCCESS.BARBERSHOP.PRIVATE_CODE_RECOVERED`, `SUCCESS.BARBERSHOP.PRIVATE_CODE_ROTATED`, `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`, `SUCCESS.BARBERSHOPS.RECOVERED`, `SUCCESS.CLIENT.CREATED`, `SUCCESS.CLIENT.PROFILE_RECOVERED`, `SUCCESS.CLIENT.PROFILE_UPDATED`, `SUCCESS.EMPLOYEE.STATUS_RETRIEVED`, `SUCCESS.EMPLOYEE_AGENDA.FETCHED`, `SUCCESS.EMPLOYEE_SERVICES.SYNCED`, `SUCCESS.LOGIN.AUTHENTICATED`, `SUCCESS.RESERVATION.CANCELLED`, `SUCCESS.RESERVATION.CREATED`, `SUCCESS.RESERVATION.UPDATED`, `SUCCESS.RESERVATIONS.RECOVERED`, `SUCCESS.SESSION.REFRESHED`, `SUCCESS.SESSION.REVOKED`, `SUCCESS.TOKEN.REGISTERED`.
+`SUCCESS.ADMIN.CREATED`, `SUCCESS.BARBERSHOP.JOINED`, `SUCCESS.BARBERSHOP.PRIVATE_CODE_RECOVERED`, `SUCCESS.BARBERSHOP.PRIVATE_CODE_ROTATED`, `SUCCESS.BARBERSHOPS.PROFILE_RECOVERED`, `SUCCESS.BARBERSHOPS.RECOVERED`, `SUCCESS.BARBERSHOP_GALLERY.MEDIA_UPLOADED`, `SUCCESS.CLIENT.CREATED`, `SUCCESS.CLIENT.PROFILE_RECOVERED`, `SUCCESS.CLIENT.PROFILE_UPDATED`, `SUCCESS.EMPLOYEE.STATUS_RETRIEVED`, `SUCCESS.EMPLOYEE_AGENDA.FETCHED`, `SUCCESS.EMPLOYEE_SERVICES.SYNCED`, `SUCCESS.LOGIN.AUTHENTICATED`, `SUCCESS.RESERVATION.CANCELLED`, `SUCCESS.RESERVATION.CREATED`, `SUCCESS.RESERVATION.UPDATED`, `SUCCESS.RESERVATIONS.RECOVERED`, `SUCCESS.SESSION.REFRESHED`, `SUCCESS.SESSION.REVOKED`, `SUCCESS.TOKEN.REGISTERED`.
 
 ## 14. Inconsistencias y límites visibles en el código
 
@@ -362,12 +368,12 @@ Hallazgos comparando archivos; no afirman condiciones de producción no comproba
 
 1. **Push token:** validator declara `pushTokenData.push_token`/`device_type`, controller consume `token`/`deviceType`, DTO también usa camelCase. Además el shape interno se pasa como objeto plano a `z.object`, no como `z.object({...})` anidado.
 2. **Alias agenda:** `get_employee_schedule.model.ts` incluye reserva con alias `client` y `service`; asociaciones usan `Client` y `ServiceDetails`.
-3. **Router de negocio no montado:** business.public.routes y create_business_admin existen, pero `features.public.routes.ts` no los importa; no alcanza router principal. La feature create_barbershop y business private están vacías.
+3. **Planes y activación:** los planes viven en `sub_tiers`; `active_subscriptions` tiene una fila vigente por BusinessAdmin y la comparten todas sus barberías. Inicial/Prueba (tier 0, gratis; 1 barbería/admin, 2 fotos, 0 videos, 2 empleados, 3 servicios), Plata (tier 1, $34.900 COP/mes; 2, 5 fotos, 1 video de 15 s, 5 empleados, 10 servicios), Oro (tier 2, $69.900 COP/mes; 3, 9 fotos, 1 video de 30 s, 10 empleados, 15 servicios) y Platino (tier 3, $129.900 COP/mes; 5, 15 fotos, 3 videos de 90 s, 15 empleados, 30 servicios, portada estática/video de hasta 15 s). Ningún plan habilita portada GIF. Los precios pagos son los valores promedio seleccionados para los rangos acordados. Cada nuevo BusinessAdmin recibe suscripción tier 0 activa; la publicación de sus barberías se controla por separado con `barbershop_is_active`.
 4. **Cancelación no montada:** controller/service/model/validator existen, route 0 bytes y no está agregado a employees.private.routes.
 5. **Alta empleado:** crea User con rol Employee y tokens, no fila Employee; el link a barbería ocurre después.
 6. **Nomenclatura de alta empleado:** wrapper `create_client_data`, éxito `SUCCESS.CLIENT.CREATED`, error `ERROR.CREATE_CLIENT.INVALID_DATA`.
 7. **Origen alta admin:** router interno de negocio no instala `appOriginMiddleware`, al contrario de los agregadores públicos; además no está montado.
-8. **Clasificación de archivo inválido:** Multer fileFilter lanza Error ordinario `ERROR.MULTER.INVALID_FILE_TYPE` sin status; middleware global reconoce `MulterError` como 400, pero Error `ERROR.*` sin status como 500.
+8. **Clasificación de archivo inválido:** el upload general de Multer reporta filtro inválido como `MulterError` genérico; la carga de galería distingue extensión/MIME, contenido no admitido y límite de tamaño (HTTP 413).
 9. **Alias `@/` de TypeScript:** usado por validator de admin; tsconfig define paths, pero los scripts no ejecutan `tsconfig-paths/register` ni `tsc-alias`. El código fuente no demuestra resolución/rewrite en build/start.
 10. **Orden de entorno Cloudinary:** `cloudinary.config()` corre al importar Multer; `app.ts` ejecuta `dotenv.config()` dentro de la función. La configuración de Cloudinary puede evaluarse antes de esa llamada según el orden de imports. `db-config.ts` también carga dotenv al importar.
 11. **Puerto:** `index.ts` siempre pasa `Number(PORT)`; ausente se vuelve NaN en vez del default 3000 declarado por app.

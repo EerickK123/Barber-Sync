@@ -1,4 +1,4 @@
-import { Admin } from "../../../../global/db/model";
+import { ActiveSubscription, Admin } from "../../../../global/db/model";
 import { Transaction } from "sequelize";
 
 export const insertAdmin = async (
@@ -14,3 +14,16 @@ export const insertAdmin = async (
     { transaction },
   );
 };
+
+export const createInitialSubscription = async (
+  adminId: number,
+  transaction: Transaction,
+) =>
+  ActiveSubscription.create(
+    {
+      active_subscription_admin: adminId,
+      active_subscription_tier: 0,
+      active_subscription_is_active: true,
+    },
+    { transaction },
+  );

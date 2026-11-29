@@ -17,6 +17,8 @@ import { BarbershopGallery } from "./tables/barbershop_gallery/gallery.model";
 import { RefreshToken } from "./tables/refresh_tokens/refresh_tokens.model";
 import { NotificationToken } from "./tables/notification_tokens/notification_tokens.model";
 import { NotificationPreference } from "./tables/notifications_preferences/notifications_preferences.model";
+import { SubTier } from "./tables/sub_tier/sub_tier.model";
+import { ActiveSubscription } from "./tables/active_subscription/active_subscription.model";
 
 export {
   RefreshToken,
@@ -38,4 +40,6 @@ export {
   Client,
   NotificationToken,
   NotificationPreference,
+  SubTier,
+  ActiveSubscription,
 };

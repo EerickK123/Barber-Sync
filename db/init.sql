@@ -49,6 +49,41 @@ CREATE TABLE `admins` (
 
 insert  into `admins`(`admin_id`,`admin_user`,`admin_phone_alt`) values (1,'a1000000-0000-0000-0000-000000000001',NULL),(2,'a1000000-0000-0000-0000-000000000002',NULL),(3,'a1000000-0000-0000-0000-000000000003',NULL),(4,'a1000000-0000-0000-0000-000000000004',NULL);
 
+/*Table structure for table `sub_tiers` */
+
+DROP TABLE IF EXISTS `active_subscriptions`;
+DROP TABLE IF EXISTS `sub_tiers`;
+
+CREATE TABLE `sub_tiers` (
+  `sub_tier_id` tinyint(4) NOT NULL,
+  `sub_tier_name` varchar(50) NOT NULL,
+  `sub_tier_price` decimal(10,2) NOT NULL DEFAULT 0.00,
+  `sub_tier_max_barbershops` smallint(5) NOT NULL,
+  `sub_tier_max_gallery_photos` smallint(5) NOT NULL,
+  `sub_tier_max_gallery_videos` smallint(5) NOT NULL,
+  `sub_tier_gallery_video_max_seconds` smallint(5) NOT NULL DEFAULT 0,
+  `sub_tier_max_employees` smallint(5) NOT NULL,
+  `sub_tier_max_services` smallint(5) NOT NULL,
+  `sub_tier_cover_video_allowed` tinyint(1) NOT NULL DEFAULT 0,
+  `sub_tier_cover_video_max_seconds` smallint(5) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`sub_tier_id`),
+  UNIQUE KEY `uq_sub_tier_name` (`sub_tier_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+/*Data for the table `sub_tiers` */
+
+INSERT INTO `sub_tiers` (
+  `sub_tier_id`, `sub_tier_name`, `sub_tier_price`,
+  `sub_tier_max_barbershops`, `sub_tier_max_gallery_photos`,
+  `sub_tier_max_gallery_videos`, `sub_tier_gallery_video_max_seconds`,
+  `sub_tier_max_employees`, `sub_tier_max_services`,
+  `sub_tier_cover_video_allowed`, `sub_tier_cover_video_max_seconds`
+) VALUES
+  (0,'Inicial / Prueba',0.00,1,2,0,0,2,3,0,0),
+  (1,'Plata',34900.00,2,5,1,15,5,10,0,0),
+  (2,'Oro',69900.00,3,9,1,30,10,15,0,0),
+  (3,'Platino',129900.00,5,15,3,90,15,30,1,15);
+
 /*Table structure for table `barbershop_gallery` */
 
 DROP TABLE IF EXISTS `barbershop_gallery`;
@@ -57,6 +92,7 @@ CREATE TABLE `barbershop_gallery` (
   `gallery_id` int(11) NOT NULL AUTO_INCREMENT,
   `gallery_barbershop` int(11) NOT NULL,
   `gallery_url` varchar(255) NOT NULL,
+  `gallery_media_type` enum('photo','video') NOT NULL DEFAULT 'photo',
   `gallery_caption` varchar(150) DEFAULT NULL,
   `gallery_created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`gallery_id`),
@@ -83,8 +119,7 @@ CREATE TABLE `barbershops` (
   `barbershop_description` varchar(500) DEFAULT NULL,
   `barbershop_cover_url` varchar(255) DEFAULT NULL,
   `barbershop_profile_url` varchar(255) DEFAULT NULL,
-  `barbershop_tier` tinyint(4) NOT NULL DEFAULT 1,
-  `barbershop_is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `barbershop_is_active` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`barbershop_id`),
   UNIQUE KEY `uq_barbershop_code` (`barbershop_code`),
   UNIQUE KEY `uq_barbershop_private_code` (`barbershop_private_code`),
@@ -94,7 +129,29 @@ CREATE TABLE `barbershops` (
 
 /*Data for the table `barbershops` */
 
-insert  into `barbershops`(`barbershop_id`,`barbershop_admin`,`barbershop_name`,`barbershop_phone`,`barbershop_code`,`barbershop_private_code`,`barbershop_address`,`barbershop_description`,`barbershop_cover_url`,`barbershop_profile_url`,`barbershop_tier`,`barbershop_is_active`) values (1,1,'Elite Fades','3005001','ABC-101','N-430-RFS-5PR-C1','Calle 45 # 10-20, Chapinero','Especialistas en fades y degradados de precisión.','https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=1200&q=80','https://images.unsplash.com/photo-1521119989659-a83eee488004?w=400&q=80',3,1),(2,1,'The Barber Zone','3005002','XDD-202','F-970-BN7-2GO-C2','Av. Suba # 115-05, Suba','Tu zona de confianza para el corte perfecto.','https://images.unsplash.com/photo-1621605815971-fbc98d665033?w=1200&q=80','https://images.unsplash.com/photo-1503951458645-643d53bfd90f?w=400&q=80',2,1),(3,2,'Kings & Queens','3005003','CFF-303','I-847-FH1-84B-C3','Carrera 7 # 72-10, Centro','Barbería clásica con toque moderno.','https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1200&q=80','https://images.unsplash.com/photo-1562322140-8baeececf3df?w=400&q=80',2,1),(4,2,'Vintage Cuts','3005004','RTM-404','Z-508-R4G-8VT-C4','Calle 80 # 65-30, Engativá','Cortes con estilo retro y servicio premium.','https://images.unsplash.com/photo-1585747860715-2ba37e788b70?w=1200&q=80','https://images.unsplash.com/photo-1605497788044-5a32c7078486?w=400&q=80',3,1),(5,3,'La Tijera De Oro','3005005','URB-505','Z-692-MXS-1EN-C5','Diagonal 45 # 13-40, Teusaquillo','El estilo urbano que buscabas.','https://images.unsplash.com/photo-1599351431202-1e0f0137899a?w=1200&q=80','https://res.cloudinary.com/dhj3og2hl/image/upload/v1781117051/barbernow/profiles/xx6qnabauh4h0my06nju.jpg',1,1),(6,3,'Gentleman Club','3005006','GEN-606','J-084-I6E-4ZP-C6','Av. Boyacá # 53-11, Fontibón','Exclusividad y distinción en cada visita.','https://images.unsplash.com/photo-1622286342621-4bd786c2447c?w=1200&q=80','https://images.unsplash.com/photo-1596728325488-58c87691e9af?w=400&q=80',3,1),(7,4,'Shave & Beer','3005007','BEE-707','W-464-WZ7-0XG-C7','Calle 100 # 15-22, Usaquén','Afeitado clásico con una cerveza incluida.','https://images.unsplash.com/photo-1493256338651-d82f7acb2b38?w=1200&q=80','https://images.unsplash.com/photo-1490197415175-074fd86b1fcc?w=400&q=80',2,1),(8,4,'Fresh Cuts','3005008','FRC-808','K-252-4VV-6TZ-C8','Carrera 15 # 88-40, Chapinero','Cortes frescos para un look moderno.','https://images.unsplash.com/photo-1512690459411-b9245aed614b?w=1200&q=80','https://images.unsplash.com/photo-1567894340315-735d7c361db0?w=400&q=80',1,1);
+insert  into `barbershops`(`barbershop_id`,`barbershop_admin`,`barbershop_name`,`barbershop_phone`,`barbershop_code`,`barbershop_private_code`,`barbershop_address`,`barbershop_description`,`barbershop_cover_url`,`barbershop_profile_url`,`barbershop_is_active`) values (1,1,'Elite Fades','3005001','ABC-101','N-430-RFS-5PR-C1','Calle 45 # 10-20, Chapinero','Especialistas en fades y degradados de precisión.','https://images.unsplash.com/photo-1503951914875-452162b0f3f1?w=1200&q=80','https://images.unsplash.com/photo-1521119989659-a83eee488004?w=400&q=80',1),(2,1,'The Barber Zone','3005002','XDD-202','F-970-BN7-2GO-C2','Av. Suba # 115-05, Suba','Tu zona de confianza para el corte perfecto.','https://images.unsplash.com/photo-1621605815971-fbc98d665033?w=1200&q=80','https://images.unsplash.com/photo-1503951458645-643d53bfd90f?w=400&q=80',1),(3,2,'Kings & Queens','3005003','CFF-303','I-847-FH1-84B-C3','Carrera 7 # 72-10, Centro','Barbería clásica con toque moderno.','https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1200&q=80','https://images.unsplash.com/photo-1562322140-8baeececf3df?w=400&q=80',1),(4,2,'Vintage Cuts','3005004','RTM-404','Z-508-R4G-8VT-C4','Calle 80 # 65-30, Engativá','Cortes con estilo retro y servicio premium.','https://images.unsplash.com/photo-1585747860715-2ba37e788b70?w=1200&q=80','https://images.unsplash.com/photo-1605497788044-5a32c7078486?w=400&q=80',1),(5,3,'La Tijera De Oro','3005005','URB-505','Z-692-MXS-1EN-C5','Diagonal 45 # 13-40, Teusaquillo','El estilo urbano que buscabas.','https://images.unsplash.com/photo-1599351431202-1e0f0137899a?w=1200&q=80','https://res.cloudinary.com/dhj3og2hl/image/upload/v1781117051/barbernow/profiles/xx6qnabauh4h0my06nju.jpg',1),(6,3,'Gentleman Club','3005006','GEN-606','J-084-I6E-4ZP-C6','Av. Boyacá # 53-11, Fontibón','Exclusividad y distinción en cada visita.','https://images.unsplash.com/photo-1622286342621-4bd786c2447c?w=1200&q=80','https://images.unsplash.com/photo-1596728325488-58c87691e9af?w=400&q=80',1),(7,4,'Shave & Beer','3005007','BEE-707','W-464-WZ7-0XG-C7','Calle 100 # 15-22, Usaquén','Afeitado clásico con una cerveza incluida.','https://images.unsplash.com/photo-1493256338651-d82f7acb2b38?w=1200&q=80','https://images.unsplash.com/photo-1490197415175-074fd86b1fcc?w=400&q=80',1),(8,4,'Fresh Cuts','3005008','FRC-808','K-252-4VV-6TZ-C8','Carrera 15 # 88-40, Chapinero','Cortes frescos para un look moderno.','https://images.unsplash.com/photo-1512690459411-b9245aed614b?w=1200&q=80','https://images.unsplash.com/photo-1567894340315-735d7c361db0?w=400&q=80',1);
+
+UPDATE `barbershops` SET `barbershop_admin` = 4 WHERE `barbershop_id` = 2;
+UPDATE `barbershops` SET `barbershop_is_active` = 0 WHERE `barbershop_id` = 1;
+
+/*Table structure for table `active_subscriptions` */
+
+CREATE TABLE `active_subscriptions` (
+  `active_subscription_id` int(11) NOT NULL AUTO_INCREMENT,
+  `active_subscription_admin` int(11) NOT NULL,
+  `active_subscription_tier` tinyint(4) NOT NULL,
+  `active_subscription_is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `active_subscription_started_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`active_subscription_id`),
+  UNIQUE KEY `uq_active_subscription_admin` (`active_subscription_admin`),
+  KEY `fk_active_subscription_tier` (`active_subscription_tier`),
+  CONSTRAINT `fk_active_subscription_admin` FOREIGN KEY (`active_subscription_admin`) REFERENCES `admins` (`admin_id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_active_subscription_tier` FOREIGN KEY (`active_subscription_tier`) REFERENCES `sub_tiers` (`sub_tier_id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+/*Data for the table `active_subscriptions` */
+
+INSERT INTO `active_subscriptions` (`active_subscription_id`,`active_subscription_admin`,`active_subscription_tier`,`active_subscription_is_active`) VALUES (1,1,0,1),(2,2,1,1),(3,3,2,1),(4,4,3,1);
 
 /*Table structure for table `barbershops_by_client` */
 

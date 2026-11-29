@@ -384,6 +384,58 @@ const mysql = require("mysql2/promise");
     return [int]$match.Groups[1].Value
 }
 
+function Assert-AndActivateDoctorBarbershop {
+    param([int]$ShopId)
+    $code = @'
+const mysql = require("mysql2/promise");
+(async () => {
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+  });
+  try {
+    const [subscriptionRows] = await connection.execute(
+      `SELECT s.active_subscription_tier, b.barbershop_is_active
+       FROM barbershops b
+       INNER JOIN active_subscriptions s
+         ON s.active_subscription_admin = b.barbershop_admin
+       WHERE b.barbershop_id = ?`,
+      [Number(process.env.DOCTOR_SHOP_ID)]
+    );
+    if (!subscriptionRows.length) {
+      throw new Error("No se encontró la barbería temporal con su suscripción.");
+    }
+    const tier = Number(subscriptionRows[0].active_subscription_tier);
+    const isActive = Number(subscriptionRows[0].barbershop_is_active);
+    console.log("DOCTOR_INITIAL_TIER=" + tier);
+    console.log("DOCTOR_INITIAL_ACTIVE=" + isActive);
+    if (tier !== 0 || isActive !== 0) {
+      throw new Error("La barbería no nació con tier 0 e inactiva.");
+    }
+    await connection.execute(
+      "UPDATE barbershops SET barbershop_is_active = 1 WHERE barbershop_id = ?",
+      [Number(process.env.DOCTOR_SHOP_ID)]
+    );
+    console.log("DOCTOR_BARBERSHOP_ACTIVATED=1");
+  } finally {
+    await connection.end();
+  }
+})().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+'@
+    $output = Invoke-DoctorNode $code @{ DOCTOR_SHOP_ID = $ShopId }
+    if ($output -notmatch "DOCTOR_INITIAL_TIER=0" -or
+        $output -notmatch "DOCTOR_INITIAL_ACTIVE=0" -or
+        $output -notmatch "DOCTOR_BARBERSHOP_ACTIVATED=1") {
+        throw "No se verificó la inicialización de estado de la barbería temporal."
+    }
+    return $true
+}
+
 function Get-DoctorPrivateCode {
     param([int]$ShopId)
     $code = @'
@@ -1236,6 +1288,15 @@ function Run-Suite {
             ExpectedMessage = "barbershop.privateCode"
         })
         Invoke-BackendTest "Admin consulta barberia ajena o inexistente" "GET" "$BaseUri/api/private/business/getBarbershopPrivateCode/2147483647" $null @(404) "ERROR.BARBERSHOP.NOT_FOUND" $authBusiness | Out-Null
+
+        $initialStateValid = Assert-AndActivateDoctorBarbershop $BarbershopId
+        $script:Results.Add([pscustomobject]@{
+            Name = "Barberia nueva nace tier 0 e inactiva"
+            Passed = $initialStateValid
+            Status = "tier 0 / inactive"
+            ExpectedStatus = "tier 0 / inactive"
+            ExpectedMessage = "El doctor activa la fixture para continuar pruebas"
+        })
 
         $publicCodeValid = $createdData.code -match "^[A-Z]{3}-[0-9]{3}$"
         $privateCodeValid = $createdData.privateCode -match "^[ABD-Z]-[0-9]{3}-[0-9ABD-Z]{3}-[0-9][0-9ABD-Z][ABD-Z]-C[0-9]+$"

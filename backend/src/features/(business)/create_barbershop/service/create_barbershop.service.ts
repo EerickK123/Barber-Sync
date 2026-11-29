@@ -10,6 +10,7 @@ import {
   findAdminIdByUserUuid,
   insertBarbershop,
 } from "../model/create_barbershop.model";
+import { assertSubscriptionFeature } from "../../../../global/helpers/subscription/subscription.helper";
 import {
   CreateBarbershopDTO,
   CreatedBarbershop,
@@ -31,6 +32,9 @@ export const createBarbershopService = async (
   for (let attempt = 1; attempt <= CODE_GENERATION_ATTEMPTS; attempt++) {
     const transaction = await db_pool.transaction();
     try {
+      await assertSubscriptionFeature({ adminId }, "barbershops", {
+        transaction,
+      });
       const barbershopData: BarbershopAttributes = {
         barbershop_admin: adminId,
         barbershop_name: data.barbershop_name,
@@ -41,6 +45,7 @@ export const createBarbershopService = async (
         barbershop_description: data.barbershop_description ?? null,
         barbershop_profile_url: profileUrl,
         barbershop_cover_url: coverUrl,
+        barbershop_is_active: false,
       };
 
       const barbershop = await insertBarbershop(barbershopData, transaction);
@@ -64,7 +69,14 @@ export const createBarbershopService = async (
         coverUrl,
       };
     } catch (error) {
-      await transaction.rollback().catch(() => undefined);
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error(
+          "No se pudo revertir la creación de la barbería:",
+          rollbackError,
+        );
+      }
       if (!isUniqueConstraintError(error)) throw error;
       if (attempt === CODE_GENERATION_ATTEMPTS) {
         return throwErrorHelper("ERROR.BARBERSHOP.CODE_GENERATION_FAILED", 503);
