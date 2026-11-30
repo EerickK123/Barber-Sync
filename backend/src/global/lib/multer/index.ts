@@ -2,8 +2,11 @@ import multer from "multer";
 import { v2 as cloudinary } from "cloudinary";
 import { CloudinaryStorage } from "multer-storage-cloudinary";
 import path from "path";
+import os from "os";
+import { randomUUID } from "crypto";
 import { Request } from "express";
 import dotenv from "dotenv";
+import { USER_PROFILE_PICTURES_FOLDER } from "../cloudinary/cloudinary-folders";
 
 dotenv.config();
 
@@ -34,55 +37,17 @@ export const isAllowedImageFile = (
 const storage = new CloudinaryStorage({
   cloudinary: cloudinary,
   params: async (_req: Request, file: Express.Multer.File) => {
-    let folderName = "barbernow/general";
-    const transformRules: Record<string, string | number>[] = [
-      { quality: "auto", fetch_format: "auto" },
-    ];
-
-    switch (file.fieldname) {
-      case "user_avatar":
-        folderName = "barbernow/profiles";
-        transformRules.push({
-          width: 400,
-          height: 400,
-          crop: "fill",
-          gravity: "face",
-        });
-        break;
-      case "barbershop_profile":
-        folderName = "barbernow/barbershops/profiles";
-        transformRules.push({
-          width: 600,
-          height: 600,
-          crop: "fill",
-          gravity: "auto",
-        });
-        break;
-      case "barbershop_cover":
-        folderName = "barbernow/barbershops/covers";
-        transformRules.push({
-          width: 1600,
-          height: 600,
-          crop: "fill",
-          gravity: "auto",
-        });
-        break;
-      // cambiar a medida del desarrollo
-      case "coverPic":
-        folderName = "barbernow/covers";
-        transformRules.push({ width: 1200, height: 400, crop: "fill" });
-        break;
-
-      case "gallery":
-        folderName = "barbernow/gallery";
-        transformRules.push({ width: 1080, height: 1080, crop: "limit" });
-        break;
+    if (file.fieldname !== "user_avatar") {
+      throw new Error("ERROR.MULTER.UNSUPPORTED_UPLOAD_FIELD");
     }
 
     return {
-      folder: folderName,
+      folder: USER_PROFILE_PICTURES_FOLDER,
       allowed_formats: ["jpg", "jpeg", "png", "webp"],
-      transformation: transformRules,
+      transformation: [
+        { quality: "auto", fetch_format: "auto" },
+        { width: 400, height: 400, crop: "fill", gravity: "face" },
+      ],
     };
   },
 });
@@ -106,6 +71,19 @@ const fileFilter = (
 
   cb(null, true);
 };
+
+export const barbershopCreationUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) => callback(null, os.tmpdir()),
+    filename: (_req, file, callback) =>
+      callback(
+        null,
+        `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`,
+      ),
+  }),
+  limits: { fileSize: MAX_IMAGE_FILE_SIZE, files: 2 },
+  fileFilter,
+});
 
 export const upload = multer({
   storage,

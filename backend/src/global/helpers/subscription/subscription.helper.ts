@@ -1,4 +1,9 @@
-import { Transaction } from "sequelize";
+import type {
+  Model,
+  ModelStatic,
+  Transaction,
+  WhereOptions,
+} from "sequelize";
 import { ActiveSubscription } from "../../db/model/tables/active_subscription/active_subscription.model";
 import { Barbershop } from "../../db/model/tables/barbershop/barbershop.model";
 import { BarbershopGallery } from "../../db/model/tables/barbershop_gallery/gallery.model";
@@ -55,20 +60,21 @@ export const assertSubscriptionFeature = async (
       active_subscription_admin: scope.adminId,
       active_subscription_is_active: true,
     },
-    include: [
-      {
-        model: SubTier,
-        as: "SubTier",
-        required: true,
-      },
-    ],
     ...(transaction
       ? { transaction, lock: transaction.LOCK.UPDATE }
       : {}),
   });
-  const tier = subscription?.get("SubTier") as
-    | SubTierAttributes
-    | undefined;
+  const tierId = subscription?.getDataValue(
+    "active_subscription_tier",
+  ) as number | undefined;
+  const tierRow =
+    tierId === undefined
+      ? null
+      : await SubTier.findByPk(
+          tierId,
+          transaction ? { transaction } : {},
+        );
+  const tier = tierRow?.get() as SubTierAttributes | undefined;
 
   if (!subscription || !tier) {
     return throwErrorHelper("ERROR.SUBSCRIPTION.NOT_ACTIVE", 403);
@@ -131,42 +137,70 @@ const getCurrentCount = async (
   scope: SubscriptionScope,
   transaction?: Transaction,
 ): Promise<number> => {
-  const transactionOption = transaction ? { transaction } : {};
-
   switch (feature) {
     case "barbershops":
-      return Barbershop.count({
-        where: { barbershop_admin: scope.adminId },
-        ...transactionOption,
-      });
+      return countRows(
+        Barbershop,
+        "barbershop_id",
+        { barbershop_admin: scope.adminId },
+        transaction,
+      );
     case "employees":
-      return Employee.count({
-        where: {
+      return countRows(
+        Employee,
+        "employee_id",
+        {
           employee_barbershop: scope.barbershopId,
           employee_is_active: true,
         },
-        ...transactionOption,
-      });
+        transaction,
+      );
     case "services":
-      return ServiceByBarbershop.count({
-        where: { sxb_barbershop: scope.barbershopId },
-        ...transactionOption,
-      });
+      return countRows(
+        ServiceByBarbershop,
+        "sxb_id",
+        { sxb_barbershop: scope.barbershopId },
+        transaction,
+      );
     case "galleryPhotos":
-      return BarbershopGallery.count({
-        where: {
+      return countRows(
+        BarbershopGallery,
+        "gallery_id",
+        {
           gallery_barbershop: scope.barbershopId,
           gallery_media_type: "photo",
         },
-        ...transactionOption,
-      });
+        transaction,
+      );
     case "galleryVideos":
-      return BarbershopGallery.count({
-        where: {
+      return countRows(
+        BarbershopGallery,
+        "gallery_id",
+        {
           gallery_barbershop: scope.barbershopId,
           gallery_media_type: "video",
         },
-        ...transactionOption,
-      });
+        transaction,
+      );
   }
+};
+
+const countRows = async <T extends Model>(
+  model: ModelStatic<T>,
+  primaryKey: string,
+  where: WhereOptions<T["_attributes"]>,
+  transaction?: Transaction,
+): Promise<number> => {
+  if (!transaction) {
+    return model.count({ where });
+  }
+
+  const rows = await model.findAll({
+    attributes: [primaryKey],
+    where,
+    transaction,
+    lock: transaction.LOCK.SHARE,
+  });
+
+  return rows.length;
 };

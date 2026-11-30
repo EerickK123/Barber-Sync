@@ -4,6 +4,7 @@ import { throwErrorHelper } from "../../../../global/helpers";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { AppOrigin, UserRole } from "../../../../global/types/global-types";
+import { getJwtSecret } from "../../../../global/config/env.config";
 import { saveRefreshToken } from "../../refresh_session/service/refresh_session.service";
 
 const ROLE_BY_ORIGIN_MAP: Record<AppOrigin, UserRole[]> = {
@@ -54,12 +55,9 @@ const generateAccessToken = (
   user_name: string,
   user_lastname: string,
 ) => {
-  const secretKey = process.env.JWT_SECRET;
-  if (!secretKey) throwErrorHelper("ERROR.LOGIN.SERVER_ENV_MISSING", 500);
-
   return jwt.sign(
     { uuid, user_role: role, user_name, user_lastname },
-    secretKey as string,
+    getJwtSecret(),
     { expiresIn: "7m" },
   );
 };

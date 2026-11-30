@@ -50,6 +50,28 @@ export const joinEmployeeByPrivateCodeService = async (
       { transaction },
     );
 
+    const currentBarbershop = await findBarbershopById(
+      barbershop_id,
+      transaction,
+      true,
+    );
+    if (
+      !currentBarbershop ||
+      currentBarbershop.getDataValue("barbershop_private_code") !== private_code
+    ) {
+      return throwErrorHelper("ERROR.BARBERSHOP.NOT_FOUND", 404);
+    }
+
+    const currentEmployeeLink = await findEmployeeLink(
+      barbershop_id,
+      employee_uuid,
+      transaction,
+      true,
+    );
+    if (currentEmployeeLink) {
+      return throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
+    }
+
     const created = await linkEmployeeToBarbershop(
       barbershop_id,
       employee_uuid,

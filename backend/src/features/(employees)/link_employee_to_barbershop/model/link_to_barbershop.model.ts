@@ -5,6 +5,7 @@ import { Transaction } from "sequelize";
 export const findBarbershopById = async (
   id: number,
   transaction?: Transaction,
+  lock = false,
 ) => {
   return await Barbershop.findByPk(id, {
     attributes: [
@@ -12,9 +13,8 @@ export const findBarbershopById = async (
       "barbershop_private_code",
       "barbershop_admin",
     ],
-    ...(transaction
-      ? { transaction, lock: transaction.LOCK.UPDATE }
-      : {}),
+    ...(transaction ? { transaction } : {}),
+    ...(transaction && lock ? { lock: transaction.LOCK.UPDATE } : {}),
   });
 };
 
@@ -22,6 +22,7 @@ export const findEmployeeLink = async (
   barbershopId: number,
   employeeUuid: string,
   transaction?: Transaction,
+  lock = false,
 ) =>
   Employee.findOne({
     where: {
@@ -30,6 +31,7 @@ export const findEmployeeLink = async (
     },
     attributes: ["employee_id"],
     ...(transaction ? { transaction } : {}),
+    ...(transaction && lock ? { lock: transaction.LOCK.UPDATE } : {}),
   });
 
 export const updateBarbershopPrivateCode = async (

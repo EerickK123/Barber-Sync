@@ -5,6 +5,8 @@ import { pipeline } from "node:stream";
 import type { UploadApiOptions } from "cloudinary";
 import type { StorageEngine } from "multer";
 import { cloudinary as configuredCloudinary } from ".";
+import { Barbershop } from "../../db/model/tables/barbershop/barbershop.model";
+import { getBarbershopGalleryFolder } from "../cloudinary/cloudinary-folders";
 
 export type GalleryMediaType = "photo" | "video";
 
@@ -70,47 +72,67 @@ class GalleryCloudinaryStorage implements StorageEngine {
               fetch_format: "auto",
             },
           ];
-    const uploadOptions: UploadApiOptions = {
-      folder: `barbernow/barbershops/${barbershopId}/gallery`,
-      resource_type: resourceType,
-      allowed_formats: formats,
-      transformation,
-      use_filename: false,
-      unique_filename: true,
-    };
+    void (async () => {
+      const barbershop = await Barbershop.findByPk(barbershopId, {
+        attributes: ["barbershop_name"],
+      });
+      if (!barbershop) {
+        throw Object.assign(new Error("ERROR.BARBERSHOP.NOT_FOUND"), {
+          status: 404,
+        });
+      }
 
-    const uploadStream = configuredCloudinary.uploader.upload_stream(
-      uploadOptions,
-      (error, response) => {
-        if (error) {
-          finish(normalizeUploadError(error));
-          return;
-        }
-        if (!response?.secure_url || !response.public_id) {
-          finish(new Error("ERROR.BARBERSHOP_GALLERY.UPLOAD_FAILED"));
-          return;
-        }
+      const barbershopName = barbershop.getDataValue(
+        "barbershop_name",
+      ) as string;
+      const uploadOptions: UploadApiOptions = {
+        folder: getBarbershopGalleryFolder(
+          barbershopId,
+          barbershopName,
+          this.mediaType,
+        ),
+        resource_type: resourceType,
+        allowed_formats: formats,
+        transformation,
+        use_filename: false,
+        unique_filename: true,
+      };
 
-        const duration = Number(response.duration);
-        const fileInfo: Partial<Express.Multer.File> & {
-          duration?: number;
-        } = {
-          path: response.secure_url,
-          size: response.bytes,
-          filename: response.public_id,
-          ...(this.mediaType === "video" &&
-          Number.isFinite(duration) &&
-          duration > 0
-            ? { duration }
-            : {}),
-        };
-        finish(undefined, fileInfo);
-      },
+      const uploadStream = configuredCloudinary.uploader.upload_stream(
+        uploadOptions,
+        (error, response) => {
+          if (error) {
+            finish(normalizeUploadError(error));
+            return;
+          }
+          if (!response?.secure_url || !response.public_id) {
+            finish(new Error("ERROR.BARBERSHOP_GALLERY.UPLOAD_FAILED"));
+            return;
+          }
+
+          const duration = Number(response.duration);
+          const fileInfo: Partial<Express.Multer.File> & {
+            duration?: number;
+          } = {
+            path: response.secure_url,
+            size: response.bytes,
+            filename: response.public_id,
+            ...(this.mediaType === "video" &&
+            Number.isFinite(duration) &&
+            duration > 0
+              ? { duration }
+              : {}),
+          };
+          finish(undefined, fileInfo);
+        },
+      );
+
+      pipeline(file.stream, uploadStream, (error) => {
+        if (error) finish(error);
+      });
+    })().catch((error: unknown) =>
+      finish(error instanceof Error ? error : new Error(String(error))),
     );
-
-    pipeline(file.stream, uploadStream, (error) => {
-      if (error) finish(error);
-    });
   }
 
   _removeFile(
@@ -193,7 +215,7 @@ export const createGalleryUpload = (mediaType: GalleryMediaType) => {
       fileSize: maxFileSize,
       files: 1,
       fields: 0,
-      parts: 1,
+      parts: 2,
     },
     fileFilter: (_req, file, callback) => {
       if (!isAllowedFile(mediaType, file.originalname, file.mimetype)) {

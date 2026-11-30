@@ -2,6 +2,7 @@ import jwt from "jsonwebtoken";
 import { Request, Response, NextFunction } from "express";
 import { createResponseHelper, throwErrorHelper } from "../../helpers";
 import { tokenPayload } from "../../types/global-types";
+import { getJwtSecret } from "../../config/env.config";
 
 export const authMiddleware = (
   req: Request,
@@ -11,8 +12,7 @@ export const authMiddleware = (
   try {
     const rawToken = getToken(req) as string;
     verifyTokenSyntax(rawToken);
-    const secretKey = validateSecretKey();
-    const decodedToken = jwt.verify(rawToken, secretKey!);
+    const decodedToken = jwt.verify(rawToken, getJwtSecret());
     validateDecodedToken(decodedToken);
     const currentTime = Math.floor(Date.now() / 1000);
     const payload = decodedToken as tokenPayload;
@@ -56,14 +56,6 @@ const verifyTokenSyntax = (token: string) => {
   if (token.length < 10 || token.length > 512 || !tokenRegex.test(token)) {
     throwErrorHelper("ERROR.AUTH.INVALID_TOKEN_FORMAT", 400);
   }
-};
-
-const validateSecretKey = () => {
-  const secretKey = process.env.JWT_SECRET;
-  if (!secretKey) {
-    throwErrorHelper("ERROR.AUTH.MISSING_JWT_SECRET_KEY", 500);
-  }
-  return secretKey;
 };
 
 const validateDecodedToken = (decoded: any) => {

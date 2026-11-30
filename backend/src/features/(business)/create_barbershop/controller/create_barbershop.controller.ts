@@ -16,6 +16,9 @@ export const createBarbershopController = async (
   const files = req.files as Record<string, Express.Multer.File[]> | undefined;
   const profileFile = files?.barbershop_profile?.[0];
   const coverFile = files?.barbershop_cover?.[0];
+  const uploadedFiles = [profileFile, coverFile].filter(
+    (file): file is Express.Multer.File => Boolean(file),
+  );
 
   try {
     const adminUserUuid = req.userPayload?.uuid;
@@ -26,8 +29,8 @@ export const createBarbershopController = async (
     const barbershop = await createBarbershopService(
       adminUserUuid,
       req.body,
-      profileFile?.path ?? null,
-      coverFile?.path ?? null,
+      profileFile ?? null,
+      coverFile ?? null,
     );
 
     res
@@ -40,11 +43,8 @@ export const createBarbershopController = async (
         ),
       );
   } catch (error) {
-    await cleanupBarbershopUploads(
-      [profileFile, coverFile].filter((file): file is Express.Multer.File =>
-        Boolean(file),
-      ),
-    );
     next(error);
+  } finally {
+    await cleanupBarbershopUploads(uploadedFiles);
   }
 };

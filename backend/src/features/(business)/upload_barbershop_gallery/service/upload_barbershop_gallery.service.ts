@@ -44,6 +44,16 @@ export const uploadBarbershopGalleryService = async (
       },
     );
 
+    const stillOwnsBarbershop = await findOwnedBarbershop(
+      barbershopId,
+      adminId,
+      transaction,
+      true,
+    );
+    if (!stillOwnsBarbershop) {
+      return throwErrorHelper("ERROR.BARBERSHOP.NOT_FOUND", 404);
+    }
+
     const galleryItem = await insertBarbershopGalleryItem(
       barbershopId,
       file.path,

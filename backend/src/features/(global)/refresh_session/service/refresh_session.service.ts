@@ -2,6 +2,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import Dayjs from "../../../../global/lib/dayjs";
 import { throwErrorHelper } from "../../../../global/helpers";
+import { getJwtSecret } from "../../../../global/config/env.config";
 import { RefreshSessionResponse } from "../types/refresh_session.types";
 import {
   hashRefreshSecret,
@@ -74,11 +75,6 @@ export const refreshSessionService = async (
     return throwErrorHelper("ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN", 401);
   }
 
-  const secretKey = process.env.JWT_SECRET;
-  if (!secretKey) {
-    throwErrorHelper("ERROR.SERVER.ENV_MISSING", 500);
-  }
-
   const newAccessToken = jwt.sign(
     {
       uuid: user.uuid,
@@ -86,7 +82,7 @@ export const refreshSessionService = async (
       user_name: user.user_name,
       user_lastname: user.user_lastname,
     },
-    secretKey!,
+    getJwtSecret(),
     { expiresIn: "7m" },
   );
 

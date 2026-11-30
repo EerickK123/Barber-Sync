@@ -39,6 +39,16 @@ export const createBarbershopService = async (
       { transaction },
     );
 
+    const stillOwnsBarbershop = await findOwnedBarbershop(
+      barbershopId,
+      adminId,
+      transaction,
+      true,
+    );
+    if (!stillOwnsBarbershop) {
+      return throwErrorHelper("ERROR.BARBERSHOP.NOT_FOUND", 404);
+    }
+
     const record = await insertBarbershopService(
       {
         sxb_barbershop: barbershopId,

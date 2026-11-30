@@ -26,7 +26,8 @@
 Se inspeccionaron 184 archivos `.ts` en `src`; la raíz del backend también contiene `package.json`, `package-lock.json`, `tsconfig.json`, `.env` y `.vscode`. No se observó un router versionado ni hostname/base URL fijo. Las rutas de este documento son paths desde la raíz HTTP e incluyen `/api`, configurado en la app. Se registran nombres de variables de `.env`, no sus valores.
 
 - `src\app.ts`: construcción y configuración de Express, conexión DB, health check, router y `listen`.
-- `src\index.ts`: punto de entrada, selección de puerto y activación diferida de cron.
+- `src\index.ts`: valida el entorno antes de cargar la app, selecciona el puerto, espera la inicialización de la app y activa cron.
+- `src\global\config\env.config.ts`: carga el entorno, valida `JWT_SECRET` al arrancar y expone el secreto ya inicializado a autenticación y emisión de tokens.
 - `src\router\router.ts`: montaje de `/public` y `/private`.
 - `src\features\`: routers y funcionalidades por `(global)`, `(clients)`, `(employees)`, `(business)`.
 - `src\global\`: Sequelize, asociaciones, middlewares, helpers, tipos, librerías y cron.
@@ -51,21 +52,21 @@ El paquete figura como `baberia`, versión `1.0.0`, CommonJS. Scripts declarados
 | Script | Comando | Efecto previsto |
 |---|---|---|
 | `npm run dev` | `ts-node-dev --respawn src/index.ts` | Desarrollo con reinicio ante cambios. |
-| `npm run build` | `tsc` | Compila a `dist` según tsconfig. |
-| `npm start` | `node dist/index.js` | Ejecuta compilado; presupone build previo. |
+| `npm run build` | `tsc` | Compila `src` a `dist`, generando `dist/index.js`. |
+| `npm start` | `node dist/index.js` | Ejecuta el punto de entrada compilado; requiere build previo y entorno válido. |
 
-No hay scripts `test`, `lint` ni `format`. `tsconfig.json`: `target: ES6`, `module: CommonJS`, `outDir: ./dist`, `rootDir: .`, `strict: true`, `esModuleInterop: true`, `baseUrl: .`, alias `@/* -> src/*`.
+No hay scripts `test`, `lint` ni `format`. `tsconfig.json` limita la compilación a `src/**/*`, con `rootDir: ./src`, `outDir: ./dist`, `target: ES6`, `module: CommonJS`, `strict: true` y `esModuleInterop: true`.
 
 ### Entorno y Sequelize
 
-Variables referenciadas: `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `PORT`, `JWT_SECRET`, `CLOUD_NAME`, `API_KEY`, `API_SECRET`. Sequelize usa MySQL, timezone `+00:00`, `dateStrings: true`, `typeCast: true`, `logging: false`, pool `max:20`, `min:0`, `acquire:30000`, `idle:10000`. No se ve `sync()` de modelos, migraciones ni inicialización de tablas.
+Variables referenciadas: `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `PORT`, `JWT_SECRET`, `CLOUD_NAME`, `API_KEY`, `API_SECRET`. `JWT_SECRET` se valida una vez antes de cargar la aplicación; si falta, el proceso falla al inicio y no espera a una petición autenticada. Sequelize usa MySQL, timezone `+00:00`, `dateStrings: true`, `typeCast: true`, `logging: false`, pool `max:20`, `min:0`, `acquire:30000`, `idle:10000`. No se ve `sync()` de modelos, migraciones ni inicialización de tablas.
 
 ## 3. Arranque de Express, conexión y cron
 
 ### `src\app.ts`
 
-1. Importa Express/CORS, router, error handler, tipos, asociaciones DB, pool y `dotenv`.
-2. Exporta `app(port = 3000)` async; llama `dotenv.config()` dentro de la función y crea Express.
+1. Se importa dinámicamente desde `src\index.ts` después de validar el entorno; carga Express/CORS, router, error handler, tipos, asociaciones DB y pool.
+2. Exporta `app(port = 3000)` async y crea Express. La carga/validación del entorno pertenece al punto de entrada.
 3. Registra `cors()` sin opciones y `express.json()` antes de rutas.
 4. Ejecuta `setupAssociations()`; espera `db_pool.authenticate()`. Si falla, imprime error y ejecuta `process.exit(1)`.
 5. Define `GET /`, que devuelve `{success:true,result:{Headers:req.headers},message:"backend en linea"}`.
@@ -75,7 +76,7 @@ No se registra `express.urlencoded()` ni límite JSON personalizado. Cargas mult
 
 ### `src\index.ts` y tareas cron
 
-`main()` llama `app(Number(process.env.PORT))` sin `await`/`.catch()` y programa `initCronJobs()` en `setTimeout(..., 2000)`. Si `PORT` falta, `Number(undefined)` es `NaN`; no activa el default `3000` de `app`, porque sí se pasa un argumento.
+`main()` llama `initializeEnvironment()` antes de importar dinámicamente la app o el cron; `JWT_SECRET` ausente hace fallar el inicio. Selecciona `PORT` si es un entero positivo y, si falta/no es válido, usa `3000`. Espera `app(port)` y luego llama `initCronJobs()`; los errores de arranque se reportan y marcan el proceso con código de salida no cero.
 
 `global/cron/start/start.cron.ts` arranca sólo `HourlyJobs()`, con expresión `0 * * * *`; `DailyJobs()` existe, pero su llamada está comentada. La programación no indica timezone. `global/cron/tasks/hourly/hourly.tasks.ts` busca reservas `status=1` entre `now - 600 días` y ahora, aunque el log las llama pendientes “hoy”. Para cada una calcula vencimiento `reservation_datetime + reservation_occupied_slots * 5 min`; si venció, cambia status a `2`. Errores individuales se registran y el bucle continúa. `daily/daily.tasks.ts` está vacío. El timeout para cron corre independientemente de que la promesa `app()` ya haya autenticado DB y ejecutado `listen`.
 
@@ -85,7 +86,7 @@ En general cada feature agrupa `route`, `validator`, `controller`, `service`, `m
 
 ## 5. Middlewares, respuestas y errores
 
-- `authMiddleware` (`global/middlewares/auth/auth.middleware.ts`): requiere `Authorization: Bearer `, verifica longitud/formato del JWT, exige `JWT_SECRET`, verifica firma y `uuid`; asigna uuid/role/name/lastname a `req.userPayload`. Responde directamente al error (generalmente 401; formato 400, secreto ausente 500); traduce TokenExpiredError/JsonWebTokenError a `ERROR.AUTH.*`.
+- `authMiddleware` (`global/middlewares/auth/auth.middleware.ts`): requiere `Authorization: Bearer `, verifica longitud/formato del JWT, valida firma usando el secreto inicializado en `global/config/env.config.ts` y comprueba `uuid`; asigna uuid/role/name/lastname a `req.userPayload`. Responde directamente al error (generalmente 401; formato 400) y traduce TokenExpiredError/JsonWebTokenError a `ERROR.AUTH.*`. La configuración ausente ya se detecta durante el arranque.
 - `appOriginMiddleware` (`global/middlewares/appOrigin/appOrigin.Middleware.ts`): valida `x-app-origin` contra enum/lista, 403 `ERROR.ORIGIN.FORBIDDEN` si falta/no coincide y guarda valor en `req.appContext`. No inspecciona el HTTP `Origin`.
 - `roleRequiredMiddleware`: requiere usuario autenticado y compara rol por igualdad; 401 `ERROR.AUTH.MISSING_USER` o 403 `ERROR.AUTH.ROLE_NOT_AUTHORIZED`.
 - `globalErrorHandler`: si headers enviados delega a Express; luego resuelve Sequelize, Multer, `ERROR.*`, errores HTTP de librerías 4xx y fallback. Loguea status >=500.
@@ -242,8 +243,8 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 ### `(business)`
 
 - `create_business_admin`: subrouter interno declara POST `/` (avatar+validator+controller); controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User, Admin y la suscripción Inicial/Prueba del admin en una transacción, luego autentica; model inserta Admin; types extienden createUserDTO.
-- `create_barbershop`: route multipart, middleware valida el máximo de barberías del plan del admin antes de procesar uploads; el service vuelve a comprobar el límite bajo bloqueo transaccional, crea códigos y barbería inactiva, y limpia uploads ante errores. Todas las barberías del admin comparten su suscripción.
-- `upload_barbershop_gallery`: POST `/barbershops/:barbershop_id/gallery/photos` y `/videos`, campo multipart `gallery_file`. Comprueba propiedad y cuota antes de subir; acepta JPEG/PNG/WebP (5 MiB) y MP4/MOV/WebM (25 MiB), exige coincidencia extensión/MIME y restringe los formatos detectados por Cloudinary. El storage transmite directamente a Cloudinary, transforma con calidad automática y límite 1080×1080; la duración real de video se verifica con metadata de Cloudinary antes de insertar, dentro de una transacción. Si falla la persistencia, elimina el asset remoto. La galería pública conserva `gallery` (array URL) y agrega `gallery_media` con tipo para compatibilidad.
+- `create_barbershop`: route multipart, middleware valida el máximo de barberías del plan del admin antes de procesar uploads; el service vuelve a comprobar el límite bajo bloqueo transaccional y crea códigos y barbería inactiva. Guarda las imágenes temporalmente en disco y, cuando ya conoce ID y nombre normalizado, las sube a `barbernow/barbershops/{id}_{slug}/profile/profile_picture` y `/profile/cover`; si falla la subida o actualización, elimina los assets remotos y la barbería incompleta. Todas las barberías del admin comparten su suscripción.
+- `upload_barbershop_gallery`: POST `/barbershops/:barbershop_id/gallery/photos` y `/videos`, campo multipart `gallery_file`. Comprueba propiedad y cuota antes de subir; acepta JPEG/PNG/WebP (5 MiB) y MP4/MOV/WebM (25 MiB), exige coincidencia extensión/MIME y restringe los formatos detectados por Cloudinary. El storage consulta el nombre actual de la barbería y transmite con `pipeline` a `barbernow/barbershops/{id}_{slug}/gallery/pictures` o `/gallery/video`, con transformaciones y límite 1080×1080. La duración real de video se verifica con metadata de Cloudinary antes de insertar, dentro de una transacción. Si falla la persistencia, elimina el asset remoto. La galería pública conserva `gallery` (array URL) y agrega `gallery_media` con tipo para compatibilidad.
 - `create_barbershop_service`: crea un servicio para una barbería propia; valida nombre, duración compatible con slots de reservas, precio e identificador de icono, y repite la comprobación de propiedad y cuota del plan dentro de una transacción.
 - `get_barbershop_private_code`: GET `/:barbershop_id`; valida ID positivo y devuelve `{id,name,privateCode}` sólo cuando esa barbería pertenece al BusinessAdmin autenticado.
 - `rotate_barbershop_private_code`: POST `/:barbershop_id`; valida propiedad, bloquea la barbería dentro de una transacción, genera un código con reintento ante colisión y reemplaza el anterior.
@@ -269,13 +270,17 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 - `global/middlewares/auth/auth.middleware.ts`: Bearer y verificación JWT, crea contexto de usuario.
 - `global/middlewares/appOrigin/appOrigin.Middleware.ts`: whitelist `x-app-origin`, asigna contexto.
 - `global/middlewares/roleRequired/roleRequired.middleware.ts`: rol exacto.
-- `global/middlewares/subscriptionLimit/subscriptionLimit.middleware.ts`: valida capacidad del plan vigente del admin; incluye resolutores para el admin autenticado, una barbería propia (comprueba propiedad) y el vínculo de empleados; sirve para barberías, empleados, servicios y medios de galería. El endpoint de video precomprueba cupo y confirma la duración verificada por Cloudinary en el service transaccional.
+- `global/middlewares/subscriptionLimit/subscriptionLimit.middleware.ts`: valida capacidad del plan vigente del admin; incluye resolutores para el admin autenticado, una barbería propia (comprueba propiedad) y el vínculo de empleados; sirve para barberías, empleados, servicios y medios de galería. `subscription.helper.ts` bloquea sólo la fila de suscripción del admin con `FOR UPDATE`, lee el tier por PK sin bloquearlo y usa lecturas `FOR SHARE` de los recursos al contar dentro de transacciones. El middleware sigue siendo una prevalidación; los servicios repiten la comprobación bajo transacción. El endpoint de video precomprueba cupo y confirma la duración verificada por Cloudinary en el service transaccional.
 - `global/middlewares/errorHandler/errorHandler.middleware.ts`: resolución, status, envelope y logging.
 
 ### Librerías compartidas y cron
 
 - `global/lib/dayjs/index.ts`: plugins duration/isBetween/customParseFormat/utc/timezone; locale español y zona predeterminada `America/Bogota`.
-- `global/lib/multer/index.ts`: Cloudinary se configura al importar; upload general con límite 5 MiB y filtro MIME/extensión de imagen. `gallery-upload.ts` transmite archivos con `pipeline` a Cloudinary sin almacenarlos completos en memoria; fija límites por tipo y transformaciones de compresión.
+- `global/lib/multer/index.ts`: Cloudinary se configura al importar; los avatares de clientes, empleados y administradores de negocio van a `barbernow/user_profile-pictures/` sin subcarpetas. Las imágenes de creación de barbería se guardan temporalmente en disco, con límite 5 MiB y filtro MIME/extensión, y se suben a su carpeta con ID/nombre una vez creado el registro.
+- `global/lib/multer/gallery-upload.ts`: transmite archivos de galería con `pipeline` directamente a Cloudinary sin almacenarlos completos en memoria; fija límites por tipo, transformaciones de compresión y destinos `gallery/pictures` o `gallery/video`.
+- `global/lib/cloudinary/cloudinary-folders.ts`: centraliza rutas; normaliza el nombre de barbería a un slug estable para el path y conserva el ID como parte del nombre de la carpeta.
+
+La nueva estructura aplica a las cargas nuevas. Los assets históricos conservan sus URLs y carpetas actuales; no se renombraron ni migraron automáticamente.
 - `global/cron/start/start.cron.ts`: inicia job horario; declara diario pero llamada comentada.
 - `global/cron/tasks/index.ts`: reexporta tarea horaria.
 - `global/cron/tasks/hourly/hourly.tasks.ts`: completa reservas pendientes vencidas.
@@ -354,7 +359,7 @@ Literales únicos de `src`; algunos pertenecen a features no montadas/incompleta
 ### Errores
 
 - **ADMIN / CLIENT / usuario:** `ERROR.ADMIN.USER_UUID_NOT_FOUND`, `ERROR.CLIENT.BOTH_PASSWORDS_REQUIRED`, `ERROR.CLIENT.INVALID_CURRENT_PASSWORD`, `ERROR.CLIENT.INVALID_JSON_FORMAT`, `ERROR.CLIENT.INVALID_UPDATE_DATA`, `ERROR.CLIENT.PROFILE_NOT_FOUND`, `ERROR.CLIENT.UPDATE_FAILED_OR_NOT_FOUND`, `ERROR.CLIENT.USER_NOT_FOUND`, `ERROR.CLIENT.USER_UUID_NOT_FOUND`, `ERROR.CREATE_ADMIN.INVALID_DATA`, `ERROR.CREATE_CLIENT.INVALID_DATA`, `ERROR.CREATE_USER.EMAIL_ALREADY_EXISTS`.
-- **AUTH / ORIGIN / sesión:** `ERROR.AUTH.INVALID_CREDENTIALS`, `ERROR.AUTH.INVALID_DATA`, `ERROR.AUTH.INVALID_TOKEN`, `ERROR.AUTH.INVALID_TOKEN_FORMAT`, `ERROR.AUTH.MISSING_JWT_SECRET_KEY`, `ERROR.AUTH.MISSING_TOKEN`, `ERROR.AUTH.MISSING_USER`, `ERROR.AUTH.ROLE_NOT_AUTHORIZED`, `ERROR.AUTH.TOKEN_EXPIRED`, `ERROR.LOGIN.SERVER_ENV_MISSING`, `ERROR.ORIGIN.FORBIDDEN`, `ERROR.REFRESH.INVALID_DATA`, `ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN`, `ERROR.REFRESH.USER_NOT_FOUND`, `ERROR.SERVER.ENV_MISSING`.
+- **AUTH / ORIGIN / sesión:** `ERROR.AUTH.INVALID_CREDENTIALS`, `ERROR.AUTH.INVALID_DATA`, `ERROR.AUTH.INVALID_TOKEN`, `ERROR.AUTH.INVALID_TOKEN_FORMAT`, `ERROR.AUTH.MISSING_TOKEN`, `ERROR.AUTH.MISSING_USER`, `ERROR.AUTH.ROLE_NOT_AUTHORIZED`, `ERROR.AUTH.TOKEN_EXPIRED`, `ERROR.ORIGIN.FORBIDDEN`, `ERROR.REFRESH.INVALID_DATA`, `ERROR.REFRESH.INVALID_OR_EXPIRED_TOKEN`, `ERROR.REFRESH.USER_NOT_FOUND`. La falta de `JWT_SECRET` es un error de configuración al iniciar, no un error de petición.
 - **Barbería / empleado / servicio / suscripción / galería:** `ERROR.BARBERSHOP.ALREADY_JOINED`, `ERROR.BARBERSHOP.CLOSED_DAY`, `ERROR.BARBERSHOP.INVALID_ID`, `ERROR.BARBERSHOP.NOT_FOUND`, `ERROR.BARBERSHOP_GALLERY.ASSET_CLEANUP_FAILED`, `ERROR.BARBERSHOP_GALLERY.FILE_REQUIRED`, `ERROR.BARBERSHOP_GALLERY.SAVE_FAILED`, `ERROR.BARBERSHOP_GALLERY.UPLOAD_FAILED`, `ERROR.BARBERSHOP_PROFILE.INVALID_DATA`, `ERROR.EMPLOYEE.ALREADY_LINKED`, `ERROR.EMPLOYEE.NOT_FOUND`, `ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE`, `ERROR.EMPLOYEE.SERVICE_NOT_AVAILABLE`, `ERROR.EMPLOYEE_AGENDA.INVALID_DATA`, `ERROR.JOIN_BARBERSHOP.INVALID_DATA`, `ERROR.SERVICE.INVALID_DURATION`, `ERROR.SERVICE.NOT_FOUND`, `ERROR.SERVICES.INVALID_FOR_BARBERSHOP`, `ERROR.SUBSCRIPTION.FEATURE_NOT_INCLUDED`, `ERROR.SUBSCRIPTION.INVALID_REQUESTED_COUNT`, `ERROR.SUBSCRIPTION.INVALID_SCOPE`, `ERROR.SUBSCRIPTION.LIMIT_REACHED`, `ERROR.SUBSCRIPTION.NOT_ACTIVE`, `ERROR.SUBSCRIPTION.VIDEO_METADATA_REQUIRED`, `ERROR.SUBSCRIPTION.VIDEO_DURATION_LIMIT_EXCEEDED`, `ERROR.SYNC_SERVICES.INVALID_DATA`.
 - **DB / HTTP / archivos:** `ERROR.DATABASE.CONNECTION_LOST`, `ERROR.DATABASE.DUPLICATE_ENTRY`, `ERROR.DATABASE.VALIDATION_FAILED`, `ERROR.INTERNAL_SERVER`, `ERROR.MULTER.FILE_TOO_LARGE`, `ERROR.MULTER.INVALID_FILE`, `ERROR.MULTER.INVALID_FILE_CONTENT`, `ERROR.MULTER.INVALID_FILE_TYPE`, `ERROR.REQUEST.INVALID`.
 - **Push token:** `ERROR.PUSH_TOKEN.INVALID_DATA`.

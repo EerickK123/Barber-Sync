@@ -5,10 +5,8 @@ import { globalErrorHandler } from "./global/middlewares";
 import { ApiResponse } from "./global/types/global-types";
 import { setupAssociations } from "./global/db/model";
 import { db_pool } from "./global/db/config/db-config";
-import dotenv from "dotenv";
 
 export const app = async (port: number = 3000) => {
-  dotenv.config();
   const App = express();
   App.use(cors());
   App.use(express.json());

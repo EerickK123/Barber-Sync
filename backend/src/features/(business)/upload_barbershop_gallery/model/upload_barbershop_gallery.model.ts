@@ -23,6 +23,7 @@ export const findOwnedBarbershop = async (
   barbershopId: number,
   adminId: number,
   transaction: Transaction,
+  lock = false,
 ): Promise<boolean> => {
   const barbershop = await Barbershop.findOne({
     where: {
@@ -31,7 +32,7 @@ export const findOwnedBarbershop = async (
     },
     attributes: ["barbershop_id"],
     transaction,
-    lock: transaction.LOCK.UPDATE,
+    ...(lock ? { lock: transaction.LOCK.UPDATE } : {}),
   });
 
   return Boolean(barbershop);

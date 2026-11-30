@@ -715,7 +715,10 @@ const mysql = require("mysql2/promise");
     const uuids = users.map((row) => row.uuid);
     if (uuids.length) {
       const inClause = uuids.map(() => "?").join(",");
-      const staleAssetUrls = users.map((row) => row.user_avatar).filter(Boolean);
+      const staleAssets = users
+        .map((row) => row.user_avatar)
+        .filter(Boolean)
+        .map((url) => ({ url, resourceType: "image" }));
       const [admins] = await connection.query(
         "SELECT admin_id FROM admins WHERE admin_user IN (" + inClause + ")",
         uuids
@@ -729,21 +732,40 @@ const mysql = require("mysql2/promise");
           adminIds
         );
         const shopIds = shops.map((row) => row.barbershop_id);
-        staleAssetUrls.push(
+        staleAssets.push(
           ...shops.flatMap((row) => [
             row.barbershop_profile_url,
             row.barbershop_cover_url,
-          ]).filter(Boolean)
+          ]).filter(Boolean).map((url) => ({ url, resourceType: "image" }))
         );
 
+        if (shopIds.length) {
+          const shopClause = shopIds.map(() => "?").join(",");
+          const [galleryAssets] = await connection.query(
+            "SELECT gallery_url, gallery_media_type FROM barbershop_gallery " +
+              "WHERE gallery_barbershop IN (" + shopClause + ")",
+            shopIds
+          );
+          staleAssets.push(
+            ...galleryAssets
+              .filter((row) => row.gallery_url)
+              .map((row) => ({
+                url: row.gallery_url,
+                resourceType: row.gallery_media_type === "video" ? "video" : "image",
+              }))
+          );
+        }
+
         const cloudinary = require("cloudinary").v2;
-        const stalePublicIds = [...new Set(staleAssetUrls.map((url) => {
+        const stalePublicIds = [...new Map(staleAssets.map((asset) => {
           const marker = "barbernow/";
-          const markerIndex = url.indexOf(marker);
+          const markerIndex = asset.url.indexOf(marker);
           if (markerIndex < 0) return null;
-          const path = url.slice(markerIndex).split("?")[0];
-          return path.replace(/\.[^./]+$/, "");
-        }).filter(Boolean))];
+          const path = asset.url.slice(markerIndex).split("?")[0];
+          const publicId = path.replace(/\.[^./]+$/, "");
+          const key = asset.resourceType + ":" + publicId;
+          return [key, { publicId, resourceType: asset.resourceType }];
+        }).filter(Boolean))].map((entry) => entry[1]);
         if (stalePublicIds.length) {
           if (!process.env.CLOUD_NAME || !process.env.API_KEY || !process.env.API_SECRET) {
             throw new Error("Faltan credenciales Cloudinary para limpiar imagenes de datos de prueba anteriores.");
@@ -753,17 +775,17 @@ const mysql = require("mysql2/promise");
             api_key: process.env.API_KEY,
             api_secret: process.env.API_SECRET,
           });
-          for (const publicId of stalePublicIds) {
+          for (const asset of stalePublicIds) {
             let removed = false;
             let lastError;
             for (let attempt = 1; attempt <= 3 && !removed; attempt++) {
               try {
-                const result = await cloudinary.uploader.destroy(publicId, {
-                  resource_type: "image",
+                const result = await cloudinary.uploader.destroy(asset.publicId, {
+                  resource_type: asset.resourceType,
                   invalidate: true,
                 });
                 if (result.result === "ok" || result.result === "not found") {
-                  console.log("STALE_CLOUDINARY_CLEAN " + publicId + " " + result.result);
+                  console.log("STALE_CLOUDINARY_CLEAN " + asset.publicId + " " + result.result);
                   removed = true;
                 } else {
                   throw new Error("Cloudinary returned " + JSON.stringify(result));
@@ -774,7 +796,7 @@ const mysql = require("mysql2/promise");
               }
             }
             if (!removed) {
-              throw new Error("No se pudo limpiar el asset anterior " + publicId + ": " +
+              throw new Error("No se pudo limpiar el asset anterior " + asset.publicId + ": " +
                 (lastError ? lastError.message : "unknown error"));
             }
           }
@@ -1122,6 +1144,14 @@ function Run-Suite {
             Add-CloudinaryAsset $ClientAvatarUrl
         } catch {}
     }
+    $clientProfileFolderValid = $ClientAvatarUrl -match "/barbernow/user_profile-pictures/"
+    $script:Results.Add([pscustomobject]@{
+        Name = "Avatar de usuario guardado en carpeta compartida"
+        Passed = $clientProfileFolderValid
+        Status = if($clientProfileFolderValid){"user_profile-pictures"}else{"carpeta inesperada"}
+        ExpectedStatus = "/barbernow/user_profile-pictures/"
+        ExpectedMessage = "El destino comun se usa para todos los avatares de usuario"
+    })
 
     $profileImage2 = New-TestImage "barber-doctor-avatar2-$RunId"
     $profileData2 = @{ "update-profile" = @{ profile_info = @{ name = "DoctorRemplazo" } } }
@@ -1461,8 +1491,13 @@ function Run-Suite {
 
         $publicCodeValid = $createdData.code -match "^[A-Z]{3}-[0-9]{3}$"
         $privateCodeValid = $createdData.privateCode -match "^[ABD-Z]-[0-9]{3}-[0-9ABD-Z]{3}-[0-9][0-9ABD-Z][ABD-Z]-C[0-9]+$"
-        $profileFolderValid = $BarbershopProfileUrl -match "/barbernow/barbershops/profiles/"
-        $coverFolderValid = $BarbershopCoverUrl -match "/barbernow/barbershops/covers/"
+        $expectedBarbershopFolder = "/barbernow/barbershops/${BarbershopId}_doctor-barberia-$RunId/"
+        $profileFolderValid = $BarbershopProfileUrl -and $BarbershopProfileUrl.Contains(
+            "${expectedBarbershopFolder}profile/profile_picture/"
+        )
+        $coverFolderValid = $BarbershopCoverUrl -and $BarbershopCoverUrl.Contains(
+            "${expectedBarbershopFolder}profile/cover/"
+        )
         $contractPassed = $publicCodeValid -and $privateCodeValid -and $profileFolderValid -and $coverFolderValid
         Write-Host ""
         Write-Host "PRUEBA: Respuesta, codigos y carpetas Cloudinary" -ForegroundColor Cyan
@@ -1476,6 +1511,25 @@ function Run-Suite {
             Status = if($contractPassed){"valid"}else{"invalid"}
             ExpectedStatus = "codigos y carpetas correctos"
             ExpectedMessage = "barbernow/barbershops"
+        })
+
+        $galleryImage = New-TestImage "barber-doctor-gallery-$RunId"
+        $galleryUpload = Invoke-BackendTest "Subir foto a galeria de barberia" "POST" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/photos" @{} @(201) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_UPLOADED" $authBusiness -MultipartFiles @{
+            gallery_file=$galleryImage
+        }
+        $galleryUrl = $null
+        if ($galleryUpload.Status -eq 201 -and $galleryUpload.BodyObj) {
+            $galleryUrl = $galleryUpload.BodyObj.result.data.url
+            Add-CloudinaryAsset $galleryUrl
+        }
+        $galleryFolderValid = $null -ne $galleryUrl -and
+            $galleryUrl.Contains("${expectedBarbershopFolder}gallery/pictures/")
+        $script:Results.Add([pscustomobject]@{
+            Name = "Foto de galeria guardada en carpeta de barberia"
+            Passed = $galleryFolderValid
+            Status = if($galleryFolderValid){"gallery/pictures"}else{"carpeta inesperada"}
+            ExpectedStatus = "${expectedBarbershopFolder}gallery/pictures/"
+            ExpectedMessage = "El asset debe incluir id y nombre de la barberia"
         })
 
         Initialize-DoctorSchedulingData $BarbershopId | Out-Null
@@ -1643,7 +1697,7 @@ if ($env:BARBERSYNC_DOCTOR_MODE -eq "automatic") {
             "2" { $InteractiveMode = $false }
             "3" {
                 Write-Host ""
-                Write-Host "Cobertura: rutas publicas, auth, refresh, perfiles, barberias, servicios (validacion, cuota, ownership, icono y lecturas), fotos, empleados, vinculos, agenda, reservas, push token y limpieza SQL/Cloudinary."
+                Write-Host "Cobertura: rutas publicas, auth, refresh, avatares compartidos, carpetas Cloudinary de perfiles y galeria de barberias, servicios (validacion, cuota, ownership, icono y lecturas), empleados, vinculos, agenda, reservas, push token y limpieza SQL/Cloudinary."
                 continue
             }
             "4" { exit 0 }
