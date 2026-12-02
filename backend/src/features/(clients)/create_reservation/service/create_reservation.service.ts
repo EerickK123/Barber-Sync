@@ -1,6 +1,7 @@
 import Dayjs from "../../../../global/lib/dayjs";
 import { db_pool } from "../../../../global/db/config/db-config";
 import { throwErrorHelper } from "../../../../global/helpers";
+import { assertBarbershopReservable } from "../../../../global/helpers/subscription/subscription.helper";
 import { UniqueConstraintError } from "sequelize";
 import {
   getValidationData,
@@ -38,6 +39,16 @@ export const createReservationService = async (
       barbershopSchedule,
       existingReservations,
     } = extractValidationResults(validationData);
+
+    if (!barbershop) {
+      return throwErrorHelper("ERROR.BARBERSHOP.NOT_FOUND", 404);
+    }
+
+    await assertBarbershopReservable(
+      Number(barbershop.getDataValue("barbershop_admin")),
+      Boolean(barbershop.getDataValue("barbershop_is_active")),
+      transaction,
+    );
 
     validateDatabaseEntities({
       existingReservations,

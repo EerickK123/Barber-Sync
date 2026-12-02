@@ -92,8 +92,14 @@ export const getValidationDataForUpdate = async (
       ...(transaction ? { transaction } : {}),
     }),
     Barbershop.findByPk(barbershopId, {
-      attributes: ["barbershop_id"],
-      ...(transaction ? { transaction } : {}),
+      attributes: [
+        "barbershop_id",
+        "barbershop_admin",
+        "barbershop_is_active",
+      ],
+      ...(transaction
+        ? { transaction, lock: transaction.LOCK.SHARE }
+        : {}),
     }),
   ]);
 

@@ -132,6 +132,39 @@ export const assertSubscriptionFeature = async (
   return tier;
 };
 
+export const assertBarbershopReservable = async (
+  adminId: number,
+  barbershopIsActive: boolean,
+  transaction: Transaction,
+): Promise<void> => {
+  if (!barbershopIsActive) {
+    return throwErrorHelper("ERROR.BARBERSHOP.NOT_ACTIVE", 403);
+  }
+
+  const subscription = await ActiveSubscription.findOne({
+    where: {
+      active_subscription_admin: adminId,
+      active_subscription_is_active: true,
+    },
+    transaction,
+    lock: transaction.LOCK.SHARE,
+  });
+
+  if (!subscription) {
+    return throwErrorHelper("ERROR.SUBSCRIPTION.NOT_ACTIVE", 403);
+  }
+
+  const tierId = Number(subscription.getDataValue("active_subscription_tier"));
+  if (tierId <= 0) {
+    return throwErrorHelper("ERROR.SUBSCRIPTION.PAID_PLAN_REQUIRED", 403);
+  }
+
+  const tier = await SubTier.findByPk(tierId, { transaction });
+  if (!tier) {
+    return throwErrorHelper("ERROR.SUBSCRIPTION.NOT_ACTIVE", 403);
+  }
+};
+
 const getCurrentCount = async (
   feature: Exclude<SubscriptionFeature, "coverVideo">,
   scope: SubscriptionScope,
