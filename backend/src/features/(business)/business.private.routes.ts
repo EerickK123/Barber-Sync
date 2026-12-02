@@ -6,6 +6,7 @@ import uploadBarbershopGalleryRoute from "./upload_barbershop_gallery/upload_bar
 import createBarbershopServiceRoute from "./create_barbershop_service/create_barbershop_service.route";
 import manageBarbershopScheduleRoute from "./manage_barbershop_schedule/manage_barbershop_schedule.route";
 import removeEmployeeFromBarbershopRoute from "./remove_employee_from_barbershop/remove_employee_from_barbershop.route";
+import updateBarbershopRoute from "./update_barbershop/update_barbershop.route";
 
 const router = Router();
 
@@ -16,5 +17,6 @@ router.use(uploadBarbershopGalleryRoute);
 router.use(createBarbershopServiceRoute);
 router.use(manageBarbershopScheduleRoute);
 router.use(removeEmployeeFromBarbershopRoute);
+router.use(updateBarbershopRoute);
 
 export default router;

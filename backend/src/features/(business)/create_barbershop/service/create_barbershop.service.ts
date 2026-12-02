@@ -1,5 +1,3 @@
-import { v2 as cloudinary } from "cloudinary";
-import type { UploadApiOptions, UploadApiResponse } from "cloudinary";
 import { unlink } from "fs/promises";
 import { db_pool } from "../../../../global/db/config/db-config";
 import {
@@ -13,7 +11,10 @@ import {
   insertBarbershop,
 } from "../model/create_barbershop.model";
 import { assertSubscriptionFeature } from "../../../../global/helpers/subscription/subscription.helper";
-import { getBarbershopProfileFolder } from "../../../../global/lib/cloudinary/cloudinary-folders";
+import {
+  deleteBarbershopProfileImage,
+  uploadBarbershopProfileImage,
+} from "../../../../global/lib/cloudinary/barbershop-profile-image";
 import {
   CreateBarbershopDTO,
   CreatedBarbershop,
@@ -98,29 +99,21 @@ export const createBarbershopService = async (
 
   try {
     const profileAsset = profileFile
-      ? await uploadBarbershopImage(
+      ? await uploadBarbershopProfileImage(
           profileFile.path,
-          getBarbershopProfileFolder(
-            barbershopId,
-            barbershopData.barbershop_name,
-            "profile_picture",
-          ),
-          600,
-          600,
+          barbershopId,
+          barbershopData.barbershop_name,
+          "profile_picture",
         )
       : null;
     if (profileAsset) uploadedPublicIds.push(profileAsset.public_id);
 
     const coverAsset = coverFile
-      ? await uploadBarbershopImage(
+      ? await uploadBarbershopProfileImage(
           coverFile.path,
-          getBarbershopProfileFolder(
-            barbershopId,
-            barbershopData.barbershop_name,
-            "cover",
-          ),
-          1600,
-          600,
+          barbershopId,
+          barbershopData.barbershop_name,
+          "cover",
         )
       : null;
     if (coverAsset) uploadedPublicIds.push(coverAsset.public_id);
@@ -180,41 +173,12 @@ export const cleanupBarbershopUploads = async (
   }
 };
 
-const uploadBarbershopImage = async (
-  filePath: string,
-  folder: string,
-  width: number,
-  height: number,
-): Promise<UploadApiResponse> => {
-  const options: UploadApiOptions = {
-    folder,
-    resource_type: "image",
-    allowed_formats: ["jpg", "jpeg", "png", "webp"],
-    transformation: [
-      { quality: "auto", fetch_format: "auto" },
-      { width, height, crop: "fill", gravity: "auto" },
-    ],
-    use_filename: false,
-    unique_filename: true,
-  };
-
-  return cloudinary.uploader.upload(filePath, options);
-};
-
 const cleanupBarbershopCloudinaryAssets = async (
   publicIds: string[],
 ): Promise<void> => {
   for (const publicId of publicIds) {
     try {
-      const result = await cloudinary.uploader.destroy(publicId, {
-        resource_type: "image",
-        invalidate: true,
-      });
-      if (result.result !== "ok" && result.result !== "not found") {
-        console.error(
-          `No se pudo limpiar imagen de barberia ${publicId}: ${result.result}`,
-        );
-      }
+      await deleteBarbershopProfileImage(publicId);
     } catch (error) {
       console.error(
         `Error al limpiar imagen de barberia ${publicId}:`,

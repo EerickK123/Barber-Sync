@@ -2054,6 +2054,94 @@ function Run-Suite {
             })
         }
 
+        Invoke-BackendTest `
+            "Rechazar edicion vacia de barberia" `
+            "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId" `
+            @{} @(400) "ERROR.BARBERSHOP.INVALID_UPDATE_DATA" $authBusiness | Out-Null
+        Invoke-BackendTest `
+            "Rechazar id invalido al editar barberia" `
+            "PATCH" "$BaseUri/api/private/business/barbershops/0" `
+            @{} @(400) "ERROR.BARBERSHOP.INVALID_ID" $authBusiness | Out-Null
+
+        $privateCodeBeforeEdit = Get-DoctorPrivateCode $BarbershopId
+        $updatedBarbershopName = "Doctor Barberia Actualizada $RunId"
+        $barbershopEdit = Invoke-BackendTest `
+            "Admin edita datos basicos de su barberia" `
+            "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId" `
+            @{
+                update_barbershop_data = @{
+                    barbershop_name = "  $updatedBarbershopName  "
+                    barbershop_phone = "306$($RunId.Substring($RunId.Length - 7))"
+                    barbershop_address = "Calle 123 # 45-67"
+                    barbershop_description = "Descripcion actualizada $RunId"
+                }
+            } @(200) "SUCCESS.BARBERSHOP.UPDATED" $authBusiness
+        $editedBarbershop = $barbershopEdit.BodyObj.result.barbershop
+        $privateCodeAfterEdit = Get-DoctorPrivateCode $BarbershopId
+        $barbershopEditValid = $barbershopEdit.Status -eq 200 -and
+            $editedBarbershop.name -eq $updatedBarbershopName -and
+            $editedBarbershop.phone -eq "306$($RunId.Substring($RunId.Length - 7))" -and
+            $editedBarbershop.address -eq "Calle 123 # 45-67" -and
+            $editedBarbershop.description -eq "Descripcion actualizada $RunId" -and
+            $editedBarbershop.profileUrl -eq $BarbershopProfileUrl -and
+            $editedBarbershop.coverUrl -eq $BarbershopCoverUrl -and
+            $privateCodeAfterEdit -eq $privateCodeBeforeEdit
+        $script:Results.Add([pscustomobject]@{
+            Name = "Edicion parcial conserva imagenes y codigos"
+            Passed = $barbershopEditValid
+            Status = if($barbershopEditValid){"datos actualizados"}else{"respuesta inconsistente"}
+            ExpectedStatus = "campos editados; URLs y codigo sin reemplazo se conservan"
+            ExpectedMessage = "El nombre actualizado no mueve assets existentes"
+        })
+
+        Invoke-BackendTest `
+            "Permitir limpiar descripcion de barberia" `
+            "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId" `
+            @{barbershop_description=$null} @(200) "SUCCESS.BARBERSHOP.UPDATED" $authBusiness | Out-Null
+
+        if (!$script:SkipCloudinary) {
+            $oldProfileUrl = $BarbershopProfileUrl
+            $oldCoverUrl = $BarbershopCoverUrl
+            Add-CloudinaryAsset $oldProfileUrl
+            Add-CloudinaryAsset $oldCoverUrl
+            $replacementProfile = New-TestImage "barber-doctor-profile-replacement-$RunId"
+            $replacementCover = New-TestImage "barber-doctor-cover-replacement-$RunId"
+            $replacementResponse = Invoke-BackendTest `
+                "Reemplazar perfil y portada de barberia" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId" `
+                @{} @(200) "SUCCESS.BARBERSHOP.UPDATED" $authBusiness `
+                -MultipartFiles @{
+                    barbershop_profile = $replacementProfile
+                    barbershop_cover = $replacementCover
+                }
+            $replacementData = $replacementResponse.BodyObj.result
+            $replacementBarbershop = $replacementData.barbershop
+            $replacementFolder = "/barbernow/barbershops/${BarbershopId}_doctor-barberia-actualizada-$RunId/"
+            $replacementValid = $replacementResponse.Status -eq 200 -and
+                @($replacementData.cleanupPending).Count -eq 0 -and
+                $replacementBarbershop.profileUrl -ne $oldProfileUrl -and
+                $replacementBarbershop.coverUrl -ne $oldCoverUrl -and
+                $replacementBarbershop.profileUrl.Contains(
+                    "${replacementFolder}profile/profile_picture/"
+                ) -and
+                $replacementBarbershop.coverUrl.Contains(
+                    "${replacementFolder}profile/cover/"
+                )
+            $script:Results.Add([pscustomobject]@{
+                Name = "Reemplazo de imagenes elimina las anteriores"
+                Passed = $replacementValid
+                Status = if($replacementValid){"URLs nuevas; limpieza confirmada"}else{"reemplazo o limpieza incompleta"}
+                ExpectedStatus = "URLs nuevas bajo el nombre actualizado y cleanupPending vacio"
+                ExpectedMessage = "Cloudinary profile/profile_picture y profile/cover"
+            })
+            if ($replacementResponse.Status -eq 200 -and $replacementBarbershop) {
+                $BarbershopProfileUrl = $replacementBarbershop.profileUrl
+                $BarbershopCoverUrl = $replacementBarbershop.coverUrl
+                Add-CloudinaryAsset $BarbershopProfileUrl
+                Add-CloudinaryAsset $BarbershopCoverUrl
+            }
+        }
+
         Initialize-DoctorSchedulingData $BarbershopId $BaseUri $authBusiness | Out-Null
         if (!$serviceId) {
             throw "La creación del servicio por API falló; no se puede continuar con reservas."
