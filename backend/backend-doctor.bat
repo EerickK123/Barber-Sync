@@ -1704,6 +1704,9 @@ function Run-Suite {
         "Authorization" = "Bearer $BusinessToken"
         "x-app-origin" = "x-business-app"
     }
+    Invoke-BackendTest "Planes publicos de negocio" "GET" "$BaseUri/api/public/business/plans" $null @(200) "SUCCESS.SUBSCRIPTION.PLANS_RECOVERED" @{"x-app-origin"="x-business-app"} | Out-Null
+    Invoke-BackendTest "Suscripcion del administrador" "GET" "$BaseUri/api/private/business/subscription" $null @(200) "SUCCESS.SUBSCRIPTION.RECOVERED" $authBusiness | Out-Null
+    Invoke-BackendTest "Historial de suscripcion del administrador" "GET" "$BaseUri/api/private/business/subscription/history" $null @(200) "SUCCESS.SUBSCRIPTION.HISTORY_RECOVERED" $authBusiness | Out-Null
     Invoke-BackendTest "Cliente sin permiso para crear barberia" "POST" "$BaseUri/api/private/business/createBarbershop" @{
         barbershop_name="No autorizado"
         barbershop_phone="3001234567"
@@ -1765,6 +1768,24 @@ function Run-Suite {
         $script:BarbershopCoverUrl = $createdData.coverUrl
         Add-CloudinaryAsset $BarbershopProfileUrl
         Add-CloudinaryAsset $BarbershopCoverUrl
+
+        $ownedBarbershops = Invoke-BackendTest "Admin lista sus barberias" "GET" "$BaseUri/api/private/business/barbershops" $null @(200) "SUCCESS.BARBERSHOPS.RECOVERED" $authBusiness
+        $ownedBarbershopDetail = Invoke-BackendTest "Admin consulta detalle de su barberia" "GET" "$BaseUri/api/private/business/barbershops/$BarbershopId" $null @(200) "SUCCESS.BARBERSHOP.DETAIL_RECOVERED" $authBusiness
+        Invoke-BackendTest "Admin lista empleados de su barberia" "GET" "$BaseUri/api/private/business/barbershops/$BarbershopId/employees" $null @(200) "SUCCESS.EMPLOYEES.RECOVERED" $authBusiness | Out-Null
+        Invoke-BackendTest "Admin lista servicios de su barberia" "GET" "$BaseUri/api/private/business/barbershops/$BarbershopId/services" $null @(200) "SUCCESS.SERVICES.RECOVERED" $authBusiness | Out-Null
+        Invoke-BackendTest "Admin consulta reservas de su barberia" "GET" "$BaseUri/api/private/business/barbershops/$BarbershopId/reservations" $null @(200) "SUCCESS.RESERVATIONS.RECOVERED" $authBusiness | Out-Null
+        $ownedBarbershopValid = $ownedBarbershops.Status -eq 200 -and
+            @($ownedBarbershops.BodyObj.result.barbershops | Where-Object { $_.id -eq $BarbershopId }).Count -eq 1 -and
+            $ownedBarbershopDetail.BodyObj.result.barbershop.id -eq $BarbershopId -and
+            $ownedBarbershopDetail.BodyObj.result.barbershop.schedule -is [array] -and
+            $ownedBarbershopDetail.BodyObj.result.barbershop.gallery -is [array]
+        $script:Results.Add([pscustomobject]@{
+            Name = "Lectura de barberia propia incluye horario y galeria"
+            Passed = $ownedBarbershopValid
+            Status = if($ownedBarbershopValid){"detalle valido"}else{"detalle invalido"}
+            ExpectedStatus = "lista y detalle 200"
+            ExpectedMessage = "El detalle queda limitado a barberias del admin"
+        })
 
         $serviceUri = "$BaseUri/api/private/business/barbershops/$BarbershopId/services"
         Invoke-BackendTest "Crear servicio sin token" "POST" $serviceUri @{
@@ -1861,6 +1882,23 @@ function Run-Suite {
             Status = if($createdServiceContractValid){"contrato valido"}else{"contrato invalido"}
             ExpectedStatus = "201 con id, nombre, duracion, precio e icono"
             ExpectedMessage = "El nombre e icono se recortan; crear no depende de activar la barberia"
+        })
+
+        Invoke-BackendTest "Editar servicio sin reservas historicas" "PATCH" "$serviceUri/$serviceId" @{
+            price=[decimal]11000
+        } @(200) "SUCCESS.SERVICES.UPDATED" $authBusiness | Out-Null
+        Invoke-BackendTest "Desactivar servicio conserva el registro" "DELETE" "$serviceUri/$serviceId" $null @(200) "SUCCESS.SERVICES.DEACTIVATED" $authBusiness | Out-Null
+        $activeServicesAfterRemoval = Invoke-BackendTest "Ocultar servicio desactivado del catalogo" "GET" $serviceUri $null @(200) "SUCCESS.SERVICES.RECOVERED" $authBusiness
+        $allServicesAfterRemoval = Invoke-BackendTest "Consultar servicios activos e inactivos" "GET" "$($serviceUri)?include_inactive=true" $null @(200) "SUCCESS.SERVICES.RECOVERED" $authBusiness
+        Invoke-BackendTest "Reactivar servicio dentro del limite" "PATCH" "$serviceUri/$serviceId/activate" $null @(200) "SUCCESS.SERVICES.ACTIVATED" $authBusiness | Out-Null
+        $serviceSoftDeleteValid = @($activeServicesAfterRemoval.BodyObj.result.services | Where-Object { $_.id -eq $serviceId }).Count -eq 0 -and
+            @($allServicesAfterRemoval.BodyObj.result.services | Where-Object { $_.id -eq $serviceId -and -not $_.isActive }).Count -eq 1
+        $script:Results.Add([pscustomobject]@{
+            Name = "Baja logica y reactivacion de servicios"
+            Passed = $serviceSoftDeleteValid
+            Status = if($serviceSoftDeleteValid){"historial conservado"}else{"resultado inesperado"}
+            ExpectedStatus = "desactivado no aparece en catalogo activo"
+            ExpectedMessage = "La reactivacion vuelve a validar la cuota"
         })
 
         Invoke-BackendTest "Rechazar servicio duplicado en barberia" "POST" $serviceUri $serviceData @(409) "ERROR.DATABASE.DUPLICATE_ENTRY" $authBusiness | Out-Null
@@ -2281,6 +2319,16 @@ function Run-Suite {
         Invoke-BackendTest "Sincronizar servicio del empleado" "POST" "$BaseUri/api/private/employees/syncEmployeeServices" @{
             service_ids=@($serviceId)
         } @(200) "SUCCESS.EMPLOYEE_SERVICES.SYNCED" $authEmployee | Out-Null
+        $businessEmployees = Invoke-BackendTest "Nomina administrativa incluye barbero y servicios" "GET" "$BaseUri/api/private/business/barbershops/$BarbershopId/employees" $null @(200) "SUCCESS.EMPLOYEES.RECOVERED" $authBusiness
+        $employeeInRoster = @($businessEmployees.BodyObj.result.employees | Where-Object { $_.user.uuid -eq $EmployeeUuid }).Count -eq 1 -and
+            @($businessEmployees.BodyObj.result.employees | Where-Object { $_.user.uuid -eq $EmployeeUuid -and $_.services.id -contains $serviceId }).Count -eq 1
+        $script:Results.Add([pscustomobject]@{
+            Name = "Nomina de barberia devuelve vinculo y servicios"
+            Passed = $employeeInRoster
+            Status = if($employeeInRoster){"barbero encontrado"}else{"barbero ausente"}
+            ExpectedStatus = "empleado activo con servicios asignados"
+            ExpectedMessage = "El roster pertenece a la barberia consultada"
+        })
         $onboardingAfterSetup = Invoke-BackendTest "Onboarding luego de vincular y sincronizar" "GET" "$BaseUri/api/private/employees/getOnboardingStatus" $null @(200) "SUCCESS.EMPLOYEE.STATUS_RETRIEVED" $authEmployee
 
         $employeeId = Get-DoctorEmployeeId $EmployeeUuid $BarbershopId
@@ -2443,6 +2491,10 @@ function Run-Suite {
         } @(201) "SUCCESS.RESERVATION.CREATED" $authClient
         if ($reservation1.Status -eq 201) {
             $reservationId1 = Get-DoctorReservationId $ClientUuid $BarbershopId
+            Invoke-BackendTest "Editar servicio con reservas historicas" "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/services/$serviceId" @{
+                price=[decimal]12000
+            } @(409) "ERROR.SERVICE.HAS_RESERVATIONS" $authBusiness | Out-Null
+            Invoke-BackendTest "Listar reservas del negocio por fecha y estado" "GET" "$BaseUri/api/private/business/barbershops/$BarbershopId/reservations?startDate=$($reservationDate.ToString('yyyy-MM-dd'))&endDate=$($reservationDate.ToString('yyyy-MM-dd'))&status=1&page=1&limit=20" $null @(200) "SUCCESS.RESERVATIONS.RECOVERED" $authBusiness | Out-Null
             Invoke-BackendTest `
                 "Bloquear eliminacion con reserva pendiente" `
                 "DELETE" "$BaseUri/api/private/business/barbershops/$BarbershopId/employees/$employeeId" `
@@ -2514,6 +2566,21 @@ function Run-Suite {
                     reservation_datetime=$reservationTime2
                 }
             } @(409) "ERROR.RESERVATION.NOT_MODIFIABLE" $authClient | Out-Null
+        }
+
+        $reservationTime4 = $reservationDate.AddHours(13).ToString("yyyy-MM-dd HH:mm")
+        $reservation3 = Invoke-BackendTest "Crear reserva para cancelacion del negocio" "POST" "$BaseUri/api/private/clients/createReservation" @{
+            reservation_info=@{
+                reservation_barbershop=[int]$BarbershopId
+                reservation_service=[int]$serviceId
+                reservation_employee=[string]$EmployeeUuid
+                reservation_datetime=$reservationTime4
+            }
+        } @(201) "SUCCESS.RESERVATION.CREATED" $authClient
+        if ($reservation3.Status -eq 201) {
+            $reservationId3 = Get-DoctorReservationId $ClientUuid $BarbershopId
+            Invoke-BackendTest "Cancelar reserva pendiente desde BusinessAdmin" "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/reservations/$reservationId3/cancel" $null @(200) "SUCCESS.RESERVATION.CANCELLED" $authBusiness | Out-Null
+            Invoke-BackendTest "Reserva cancelada por negocio no se vuelve a cancelar" "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/reservations/$reservationId3/cancel" $null @(409) "ERROR.RESERVATION.NOT_FOUND_OR_NOT_PENDING" $authBusiness | Out-Null
         }
     }
 

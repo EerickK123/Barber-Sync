@@ -56,6 +56,7 @@ export const createBarbershopService = async (
         sxb_service_icon: data.service_icon,
         sxb_service_duration: data.service_duration,
         sxb_price: data.price,
+        sxb_is_active: true,
       },
       transaction,
     );
@@ -66,6 +67,7 @@ export const createBarbershopService = async (
       duration: data.service_duration,
       price: data.price,
       icon: data.service_icon,
+      isActive: true,
     };
 
     await transaction.commit();

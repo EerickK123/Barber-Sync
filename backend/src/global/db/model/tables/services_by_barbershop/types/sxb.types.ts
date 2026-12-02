@@ -5,4 +5,5 @@ export interface ServiceByBarbershopAttributes {
   sxb_service_icon?: string | null;
   sxb_service_duration: string;
   sxb_price?: number;
+  sxb_is_active?: boolean;
 }

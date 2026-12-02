@@ -19,6 +19,7 @@ import { NotificationToken } from "./tables/notification_tokens/notification_tok
 import { NotificationPreference } from "./tables/notifications_preferences/notifications_preferences.model";
 import { SubTier } from "./tables/sub_tier/sub_tier.model";
 import { ActiveSubscription } from "./tables/active_subscription/active_subscription.model";
+import { SubscriptionHistory } from "./tables/subscription_history/subscription_history.model";
 
 export {
   RefreshToken,
@@ -42,4 +43,5 @@ export {
   NotificationPreference,
   SubTier,
   ActiveSubscription,
+  SubscriptionHistory,
 };

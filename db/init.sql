@@ -51,6 +51,7 @@ insert  into `admins`(`admin_id`,`admin_user`,`admin_phone_alt`) values (1,'a100
 
 /*Table structure for table `sub_tiers` */
 
+DROP TABLE IF EXISTS `subscription_history`;
 DROP TABLE IF EXISTS `active_subscriptions`;
 DROP TABLE IF EXISTS `sub_tiers`;
 
@@ -142,6 +143,7 @@ CREATE TABLE `active_subscriptions` (
   `active_subscription_tier` tinyint(4) NOT NULL,
   `active_subscription_is_active` tinyint(1) NOT NULL DEFAULT 1,
   `active_subscription_started_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `active_subscription_expires_at` datetime DEFAULT NULL,
   PRIMARY KEY (`active_subscription_id`),
   UNIQUE KEY `uq_active_subscription_admin` (`active_subscription_admin`),
   KEY `fk_active_subscription_tier` (`active_subscription_tier`),
@@ -152,6 +154,44 @@ CREATE TABLE `active_subscriptions` (
 /*Data for the table `active_subscriptions` */
 
 INSERT INTO `active_subscriptions` (`active_subscription_id`,`active_subscription_admin`,`active_subscription_tier`,`active_subscription_is_active`) VALUES (1,1,0,1),(2,2,1,1),(3,3,2,1),(4,4,3,1);
+
+/*Table structure for table `subscription_history` */
+
+CREATE TABLE `subscription_history` (
+  `subscription_history_id` int(11) NOT NULL AUTO_INCREMENT,
+  `subscription_history_admin` int(11) NOT NULL,
+  `subscription_history_tier` tinyint(4) NOT NULL,
+  `subscription_history_action` varchar(24) NOT NULL,
+  `subscription_history_started_at` datetime NOT NULL,
+  `subscription_history_expires_at` datetime DEFAULT NULL,
+  `subscription_history_actor` varchar(36) DEFAULT NULL,
+  `subscription_history_reason` varchar(255) DEFAULT NULL,
+  `subscription_history_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`subscription_history_id`),
+  KEY `ix_subscription_history_admin_created` (`subscription_history_admin`,`subscription_history_created_at`),
+  KEY `fk_subscription_history_tier` (`subscription_history_tier`),
+  KEY `fk_subscription_history_actor` (`subscription_history_actor`),
+  CONSTRAINT `fk_subscription_history_admin` FOREIGN KEY (`subscription_history_admin`) REFERENCES `admins` (`admin_id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_subscription_history_tier` FOREIGN KEY (`subscription_history_tier`) REFERENCES `sub_tiers` (`sub_tier_id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fk_subscription_history_actor` FOREIGN KEY (`subscription_history_actor`) REFERENCES `users` (`uuid`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+INSERT INTO `subscription_history` (
+  `subscription_history_admin`,
+  `subscription_history_tier`,
+  `subscription_history_action`,
+  `subscription_history_started_at`,
+  `subscription_history_expires_at`,
+  `subscription_history_reason`
+)
+SELECT
+  `active_subscription_admin`,
+  `active_subscription_tier`,
+  'created',
+  `active_subscription_started_at`,
+  `active_subscription_expires_at`,
+  'Initial subscription'
+FROM `active_subscriptions`;
 
 /*Table structure for table `barbershops_by_client` */
 
@@ -368,6 +408,7 @@ CREATE TABLE `services_by_barbershop` (
   `sxb_service_icon` varchar(80) DEFAULT NULL,
   `sxb_service_duration` time NOT NULL,
   `sxb_price` decimal(10,2) NOT NULL DEFAULT 0.00,
+  `sxb_is_active` tinyint(1) NOT NULL DEFAULT 1,
   PRIMARY KEY (`sxb_id`),
   UNIQUE KEY `uq_sxb` (`sxb_barbershop`,`sxb_service_name`),
   CONSTRAINT `fk_sxb_barbershop` FOREIGN KEY (`sxb_barbershop`) REFERENCES `barbershops` (`barbershop_id`) ON DELETE CASCADE ON UPDATE CASCADE

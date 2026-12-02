@@ -13,6 +13,7 @@ import {
 import { createAdminDTO } from "../types/create_business_admin.types";
 import { v4 as uuidv4 } from "uuid";
 import { db_pool } from "../../../../global/db/config/db-config";
+import { SubscriptionHistory } from "../../../../global/db/model";
 
 export const createAdminService = async (
   createAdminData: createAdminDTO,
@@ -50,7 +51,21 @@ export const createAdminService = async (
 
     const admin = await insertAdmin(userUuid, admin_phone_alt, transaction);
     const adminId = admin.getDataValue("admin_id") as number;
-    await createInitialSubscription(adminId, transaction);
+    const subscription = await createInitialSubscription(adminId, transaction);
+    await SubscriptionHistory.create(
+      {
+        subscription_history_admin: adminId,
+        subscription_history_tier: 0,
+        subscription_history_action: "created",
+        subscription_history_started_at: subscription.getDataValue(
+          "active_subscription_started_at",
+        ) as Date,
+        subscription_history_expires_at: null,
+        subscription_history_actor: userUuid,
+        subscription_history_reason: "Free onboarding plan assigned at registration",
+      },
+      { transaction },
+    );
     await transaction.commit();
   } catch (error) {
     try {

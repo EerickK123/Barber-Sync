@@ -7,6 +7,11 @@ import createBarbershopServiceRoute from "./create_barbershop_service/create_bar
 import manageBarbershopScheduleRoute from "./manage_barbershop_schedule/manage_barbershop_schedule.route";
 import removeEmployeeFromBarbershopRoute from "./remove_employee_from_barbershop/remove_employee_from_barbershop.route";
 import updateBarbershopRoute from "./update_barbershop/update_barbershop.route";
+import getOwnedBarbershopsRoute from "./get_owned_barbershops/get_owned_barbershops.route";
+import getBarbershopEmployeesRoute from "./get_barbershop_employees/get_barbershop_employees.route";
+import getBusinessReservationsRoute from "./get_business_reservations/get_business_reservations.route";
+import manageBarbershopServicesRoute from "./manage_barbershop_services/manage_barbershop_services.route";
+import getBusinessSubscriptionRoute from "./get_business_subscription/get_business_subscription.route";
 
 const router = Router();
 
@@ -18,5 +23,10 @@ router.use(createBarbershopServiceRoute);
 router.use(manageBarbershopScheduleRoute);
 router.use(removeEmployeeFromBarbershopRoute);
 router.use(updateBarbershopRoute);
+router.use(getOwnedBarbershopsRoute);
+router.use(getBarbershopEmployeesRoute);
+router.use(getBusinessReservationsRoute);
+router.use(manageBarbershopServicesRoute);
+router.use(getBusinessSubscriptionRoute);
 
 export default router;

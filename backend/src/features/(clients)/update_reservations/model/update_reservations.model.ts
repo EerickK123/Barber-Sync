@@ -92,7 +92,11 @@ export const getValidationDataForUpdate = async (
     }),
     ServiceByBarbershop.findOne({
       attributes: ["sxb_id", "sxb_service_duration"],
-      where: { sxb_id: serviceByBarbershopId, sxb_barbershop: barbershopId },
+      where: {
+        sxb_id: serviceByBarbershopId,
+        sxb_barbershop: barbershopId,
+        sxb_is_active: true,
+      },
       ...(transaction ? { transaction } : {}),
     }),
     Barbershop.findByPk(barbershopId, {

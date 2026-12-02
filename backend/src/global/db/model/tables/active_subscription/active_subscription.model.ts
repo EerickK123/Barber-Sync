@@ -29,6 +29,10 @@ export const ActiveSubscription: ModelDefined<
       allowNull: false,
       defaultValue: DataTypes.NOW,
     },
+    active_subscription_expires_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
   },
   { tableName: "active_subscriptions", timestamps: false },
 );

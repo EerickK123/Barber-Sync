@@ -70,6 +70,7 @@ export const getValidationData = async (
         where: {
           sxb_id: serviceByBarbershopId,
           sxb_barbershop: barbershopId,
+          sxb_is_active: true,
         },
         ...(transaction ? { transaction } : {}),
       }),

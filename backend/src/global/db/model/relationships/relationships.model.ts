@@ -19,6 +19,7 @@ import {
   NotificationPreference,
   SubTier,
   ActiveSubscription,
+  SubscriptionHistory,
 } from "../index";
 
 export const setupAssociations = () => {
@@ -55,6 +56,30 @@ export const setupAssociations = () => {
   ActiveSubscription.belongsTo(SubTier, {
     foreignKey: "active_subscription_tier",
     as: "SubTier",
+  });
+  Admin.hasMany(SubscriptionHistory, {
+    foreignKey: "subscription_history_admin",
+    as: "SubscriptionHistory",
+  });
+  SubscriptionHistory.belongsTo(Admin, {
+    foreignKey: "subscription_history_admin",
+    as: "Admin",
+  });
+  SubTier.hasMany(SubscriptionHistory, {
+    foreignKey: "subscription_history_tier",
+    as: "SubscriptionHistory",
+  });
+  SubscriptionHistory.belongsTo(SubTier, {
+    foreignKey: "subscription_history_tier",
+    as: "SubTier",
+  });
+  User.hasMany(SubscriptionHistory, {
+    foreignKey: "subscription_history_actor",
+    as: "SubscriptionChanges",
+  });
+  SubscriptionHistory.belongsTo(User, {
+    foreignKey: "subscription_history_actor",
+    as: "Actor",
   });
 
   // --- BARBERSHOP GALLERY ---

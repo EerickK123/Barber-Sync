@@ -13,6 +13,7 @@ export const countValidBarbershopServices = async (barbershopId: number, service
     where: {
       sxb_barbershop: barbershopId,
       sxb_id: { [Op.in]: serviceIds },
+      sxb_is_active: true,
     },
   });
 };

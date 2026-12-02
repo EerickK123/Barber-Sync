@@ -1,5 +1,5 @@
 import cron from "node-cron";
-import { checkExpiredReservationsTask } from "../tasks";
+import { checkExpiredReservationsTask, expireSubscriptionsTask } from "../tasks";
 // import { tuTareaDiaria } from "../tasks/daily.task";
 
 export const initCronJobs = (): void => {
@@ -12,6 +12,7 @@ const HourlyJobs = () => {
     "0 * * * *",
     async () => {
       try {
+        await expireSubscriptionsTask();
         await checkExpiredReservationsTask();
         console.log("⏰ [CRON] Tareas por hora TERMINADAS.");
       } catch (error) {

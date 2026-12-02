@@ -13,7 +13,7 @@ export const getBarbershopServicesByEmployeeUuid = async (
   const barbershopId = employee!.get("employee_barbershop") as number;
 
   const services = await ServiceByBarbershop.findAll({
-    where: { sxb_barbershop: barbershopId },
+    where: { sxb_barbershop: barbershopId, sxb_is_active: true },
     attributes: ["sxb_id", "sxb_service_name"],
   });
 

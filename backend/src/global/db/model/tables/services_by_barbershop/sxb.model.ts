@@ -18,6 +18,11 @@ export const ServiceByBarbershop: ModelDefined<
       allowNull: false,
       defaultValue: 0.0,
     },
+    sxb_is_active: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+    },
   },
   { tableName: "services_by_barbershop", timestamps: false },
 );

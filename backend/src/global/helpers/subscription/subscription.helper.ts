@@ -12,6 +12,7 @@ import { ServiceByBarbershop } from "../../db/model/tables/services_by_barbersho
 import { SubTier } from "../../db/model/tables/sub_tier/sub_tier.model";
 import { SubTierAttributes } from "../../db/model/tables/sub_tier/types/sub_tier.types";
 import { throwErrorHelper } from "../error/error.helper";
+import Dayjs from "../../lib/dayjs";
 
 export type SubscriptionFeature =
   | "barbershops"
@@ -65,9 +66,16 @@ export const assertSubscriptionFeature = async (
       ? { transaction, lock: transaction.LOCK.UPDATE }
       : {}),
   });
-  const tierId = subscription?.getDataValue(
+  const storedTierId = subscription?.getDataValue(
     "active_subscription_tier",
   ) as number | undefined;
+  const tierId =
+    subscription &&
+    isSubscriptionExpired(
+      subscription.getDataValue("active_subscription_expires_at"),
+    )
+      ? 0
+      : storedTierId;
   const tierRow =
     tierId === undefined
       ? null
@@ -158,7 +166,12 @@ export const assertBarbershopReservable = async (
     return throwErrorHelper("ERROR.SUBSCRIPTION.NOT_ACTIVE", 403);
   }
 
-  const tierId = Number(subscription.getDataValue("active_subscription_tier"));
+  const expiresAt = subscription.getDataValue(
+    "active_subscription_expires_at",
+  );
+  const tierId = isSubscriptionExpired(expiresAt)
+    ? 0
+    : Number(subscription.getDataValue("active_subscription_tier"));
   if (tierId <= 0) {
     return throwErrorHelper("ERROR.SUBSCRIPTION.PAID_PLAN_REQUIRED", 403);
   }
@@ -167,6 +180,17 @@ export const assertBarbershopReservable = async (
   if (!tier) {
     return throwErrorHelper("ERROR.SUBSCRIPTION.NOT_ACTIVE", 403);
   }
+};
+
+export const isSubscriptionExpired = (
+  expiresAt: unknown,
+  now = Dayjs.utc(),
+): boolean => {
+  if (expiresAt === null || expiresAt === undefined) return false;
+  if (!(expiresAt instanceof Date) && typeof expiresAt !== "string") {
+    return throwErrorHelper("ERROR.SUBSCRIPTION.INVALID_DATE", 500);
+  }
+  return !Dayjs.utc(expiresAt).isAfter(now);
 };
 
 const getCurrentCount = async (
@@ -196,7 +220,7 @@ const getCurrentCount = async (
       return countRows(
         ServiceByBarbershop,
         "sxb_id",
-        { sxb_barbershop: scope.barbershopId },
+        { sxb_barbershop: scope.barbershopId, sxb_is_active: true },
         transaction,
       );
     case "galleryPhotos":

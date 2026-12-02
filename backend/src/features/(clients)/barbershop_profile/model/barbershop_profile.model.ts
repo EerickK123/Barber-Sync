@@ -37,13 +37,24 @@ export const getFullBarbershopDataByCode = async (
             as: "ActiveSubscription",
             required: true,
             attributes: ["active_subscription_id"],
-            where: { active_subscription_is_active: true },
+            where: {
+              active_subscription_is_active: true,
+              [Op.or]: [
+                { active_subscription_expires_at: null },
+                {
+                  active_subscription_expires_at: {
+                    [Op.gt]: new Date(),
+                  },
+                },
+              ],
+            },
             include: [
               {
                 model: SubTier,
                 as: "SubTier",
                 required: true,
                 attributes: ["sub_tier_id"],
+                where: { sub_tier_id: { [Op.gt]: 0 } },
               },
             ],
           },
@@ -74,6 +85,7 @@ export const getFullBarbershopDataByCode = async (
         model: ServiceByBarbershop,
         as: "BarbershopServices",
         required: false,
+        where: { sxb_is_active: true },
         attributes: [
           "sxb_id",
           "sxb_service_name",
@@ -105,6 +117,8 @@ export const getFullBarbershopDataByCode = async (
               {
                 model: ServiceByBarbershop,
                 as: "ServiceDetails",
+                where: { sxb_is_active: true },
+                required: true,
 
                 attributes: [
                   "sxb_id",

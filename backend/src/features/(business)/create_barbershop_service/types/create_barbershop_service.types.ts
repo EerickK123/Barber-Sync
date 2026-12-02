@@ -11,4 +11,5 @@ export interface CreatedBarbershopService {
   duration: string;
   price: number;
   icon: string;
+  isActive: boolean;
 }
