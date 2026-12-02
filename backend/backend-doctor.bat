@@ -712,6 +712,46 @@ const mysql = require("mysql2/promise");
     return $match.Groups[1].Value
 }
 
+function Get-DoctorEmployeeId {
+    param(
+        [string]$EmployeeUuid,
+        [int]$ShopId
+    )
+    $code = @'
+const mysql = require("mysql2/promise");
+(async () => {
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+  });
+  try {
+    const [rows] = await connection.execute(
+      "SELECT employee_id FROM employees WHERE employee_user = ? AND employee_barbershop = ?",
+      [process.env.DOCTOR_EMPLOYEE_UUID, Number(process.env.DOCTOR_SHOP_ID)]
+    );
+    if (!rows.length) throw new Error("No se encontró el vínculo temporal del empleado.");
+    console.log("DOCTOR_EMPLOYEE_ID=" + rows[0].employee_id);
+  } finally {
+    await connection.end();
+  }
+})().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+'@
+    $output = Invoke-DoctorNode $code @{
+        DOCTOR_EMPLOYEE_UUID = $EmployeeUuid
+        DOCTOR_SHOP_ID = $ShopId
+    }
+    $match = [regex]::Match($output, "DOCTOR_EMPLOYEE_ID=(\d+)")
+    if (!$match.Success) {
+        throw "No se pudo recuperar el ID del vínculo temporal del empleado."
+    }
+    return [int]$match.Groups[1].Value
+}
+
 function Get-DoctorReservationId {
     param(
         [string]$ClientUuid,
@@ -2052,6 +2092,36 @@ function Run-Suite {
         } @(200) "SUCCESS.EMPLOYEE_SERVICES.SYNCED" $authEmployee | Out-Null
         $onboardingAfterSetup = Invoke-BackendTest "Onboarding luego de vincular y sincronizar" "GET" "$BaseUri/api/private/employees/getOnboardingStatus" $null @(200) "SUCCESS.EMPLOYEE.STATUS_RETRIEVED" $authEmployee
 
+        $employeeId = Get-DoctorEmployeeId $EmployeeUuid $BarbershopId
+        Invoke-BackendTest `
+            "Admin desvincula empleado sin reservas pendientes" `
+            "DELETE" "$BaseUri/api/private/business/barbershops/$BarbershopId/employees/$employeeId" `
+            $null @(200) "SUCCESS.EMPLOYEE.REMOVED" $authBusiness | Out-Null
+        Invoke-BackendTest `
+            "Empleado eliminado deja de acceder a servicios" `
+            "GET" "$BaseUri/api/private/employees/getBarbershopServices" `
+            $null @(404) "ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE" $authEmployee | Out-Null
+
+        $currentPrivateCode = Get-DoctorPrivateCode $BarbershopId
+        Invoke-BackendTest `
+            "Empleado puede volver a vincularse tras ser eliminado" `
+            "POST" "$BaseUri/api/private/employees/linkEmployeeToBarbershop" `
+            @{barbershop_private_code=$currentPrivateCode} @(200) "SUCCESS.BARBERSHOP.JOINED" $authEmployee | Out-Null
+        Invoke-BackendTest `
+            "Barbero se desvincula por voluntad propia" `
+            "DELETE" "$BaseUri/api/private/employees/barbershops/$BarbershopId/me" `
+            $null @(200) "SUCCESS.EMPLOYEE.UNLINKED" $authEmployee | Out-Null
+        Invoke-BackendTest `
+            "Barbero desvinculado deja de acceder a servicios" `
+            "GET" "$BaseUri/api/private/employees/getBarbershopServices" `
+            $null @(404) "ERROR.EMPLOYEE.NOT_FOUND_OR_INACTIVE" $authEmployee | Out-Null
+
+        $currentPrivateCode = Get-DoctorPrivateCode $BarbershopId
+        Invoke-BackendTest `
+            "Barbero puede volver a vincularse tras salir" `
+            "POST" "$BaseUri/api/private/employees/linkEmployeeToBarbershop" `
+            @{barbershop_private_code=$currentPrivateCode} @(200) "SUCCESS.BARBERSHOP.JOINED" $authEmployee | Out-Null
+
         Invoke-BackendTest "Unirse a barberia existente" "POST" "$BaseUri/api/private/clients/joinBarbershop" @{
             barbershop_code=$createdData.code
         } @(200) "SUCCESS.BARBERSHOP.JOINED" $authClient | Out-Null
@@ -2136,6 +2206,14 @@ function Run-Suite {
         } @(201) "SUCCESS.RESERVATION.CREATED" $authClient
         if ($reservation1.Status -eq 201) {
             $reservationId1 = Get-DoctorReservationId $ClientUuid $BarbershopId
+            Invoke-BackendTest `
+                "Bloquear eliminacion con reserva pendiente" `
+                "DELETE" "$BaseUri/api/private/business/barbershops/$BarbershopId/employees/$employeeId" `
+                $null @(409) "ERROR.EMPLOYEE.PENDING_RESERVATIONS" $authBusiness | Out-Null
+            Invoke-BackendTest `
+                "Bloquear desvinculacion propia con reserva pendiente" `
+                "DELETE" "$BaseUri/api/private/employees/barbershops/$BarbershopId/me" `
+                $null @(409) "ERROR.EMPLOYEE.PENDING_RESERVATIONS" $authEmployee | Out-Null
             Invoke-BackendTest "Reprogramar reserva pendiente" "PATCH" "$BaseUri/api/private/clients/updateReservation" @{
                 reservation_info=@{
                     reservation_id=$reservationId1

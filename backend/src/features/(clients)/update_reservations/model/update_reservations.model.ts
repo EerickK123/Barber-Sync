@@ -56,7 +56,11 @@ export const getValidationDataForUpdate = async (
 
   const employee = await Employee.findOne({
     attributes: ["employee_id", "employee_user", "employee_barbershop"],
-    where: { employee_user: employeeUuid, employee_barbershop: barbershopId },
+    where: {
+      employee_user: employeeUuid,
+      employee_barbershop: barbershopId,
+      employee_is_active: true,
+    },
     ...(transaction
       ? { transaction, lock: transaction.LOCK.UPDATE }
       : {}),

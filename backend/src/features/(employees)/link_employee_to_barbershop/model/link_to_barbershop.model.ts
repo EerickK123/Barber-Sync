@@ -29,7 +29,7 @@ export const findEmployeeLink = async (
       employee_barbershop: barbershopId,
       employee_user: employeeUuid,
     },
-    attributes: ["employee_id"],
+    attributes: ["employee_id", "employee_is_active"],
     ...(transaction ? { transaction } : {}),
     ...(transaction && lock ? { lock: transaction.LOCK.UPDATE } : {}),
   });
@@ -56,4 +56,18 @@ export const linkEmployeeToBarbershop = async (
     transaction,
   });
   return created;
+};
+
+export const reactivateEmployeeLink = async (
+  employeeId: number,
+  transaction: Transaction,
+): Promise<boolean> => {
+  const [updatedCount] = await Employee.update(
+    { employee_is_active: true },
+    {
+      where: { employee_id: employeeId, employee_is_active: false },
+      transaction,
+    },
+  );
+  return updatedCount > 0;
 };

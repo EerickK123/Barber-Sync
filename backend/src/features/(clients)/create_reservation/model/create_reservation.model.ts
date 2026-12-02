@@ -25,6 +25,7 @@ export const getValidationData = async (
     where: {
       employee_user: employeeUuid,
       employee_barbershop: barbershopId,
+      employee_is_active: true,
     },
     ...(transaction
       ? { transaction, lock: transaction.LOCK.UPDATE }

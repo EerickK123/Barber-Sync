@@ -4,6 +4,7 @@ import {
   findBarbershopById,
   updateBarbershopPrivateCode,
   linkEmployeeToBarbershop,
+  reactivateEmployeeLink,
 } from "../model/link_to_barbershop.model";
 import {
   generateBarbershopPrivateCode,
@@ -37,7 +38,7 @@ export const joinEmployeeByPrivateCodeService = async (
       employee_uuid,
       transaction,
     );
-    if (alreadyLinked) {
+    if (alreadyLinked?.getDataValue("employee_is_active")) {
       return throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
     }
 
@@ -68,15 +69,20 @@ export const joinEmployeeByPrivateCodeService = async (
       transaction,
       true,
     );
-    if (currentEmployeeLink) {
+    if (currentEmployeeLink?.getDataValue("employee_is_active")) {
       return throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
     }
 
-    const created = await linkEmployeeToBarbershop(
-      barbershop_id,
-      employee_uuid,
-      transaction,
-    );
+    const created = currentEmployeeLink
+      ? await reactivateEmployeeLink(
+          currentEmployeeLink.getDataValue("employee_id") as number,
+          transaction,
+        )
+      : await linkEmployeeToBarbershop(
+          barbershop_id,
+          employee_uuid,
+          transaction,
+        );
     if (!created) {
       return throwErrorHelper("ERROR.EMPLOYEE.ALREADY_LINKED", 409);
     }
