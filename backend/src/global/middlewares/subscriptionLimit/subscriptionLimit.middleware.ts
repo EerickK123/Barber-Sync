@@ -17,6 +17,7 @@ export interface SubscriptionLimitOptions {
   getRequestedCount?: (req: Request) => number;
   getVerifiedDurationSeconds?: (req: Request) => number | undefined;
   skipVideoDurationValidation?: boolean;
+  replacingExistingResource?: boolean;
 }
 
 export const subscriptionLimitMiddleware = (
@@ -45,6 +46,8 @@ export const subscriptionLimitMiddleware = (
             options.getVerifiedDurationSeconds?.(req),
           skipVideoDurationValidation:
             options.skipVideoDurationValidation,
+          replacingExistingResource:
+            options.replacingExistingResource,
         },
       );
       next();

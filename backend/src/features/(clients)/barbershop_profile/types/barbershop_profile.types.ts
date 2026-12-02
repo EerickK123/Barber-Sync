@@ -16,6 +16,7 @@ export interface IBarbershopGallery {
   gallery_id: number;
   gallery_url: string;
   gallery_media_type: "photo" | "video";
+  gallery_caption: string | null;
 }
 
 export interface IEmployeeSkill {

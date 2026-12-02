@@ -63,7 +63,12 @@ export const getFullBarbershopDataByCode = async (
         model: BarbershopGallery,
         as: "Gallery",
         required: false,
-        attributes: ["gallery_id", "gallery_url", "gallery_media_type"],
+        attributes: [
+          "gallery_id",
+          "gallery_url",
+          "gallery_media_type",
+          "gallery_caption",
+        ],
       },
       {
         model: ServiceByBarbershop,

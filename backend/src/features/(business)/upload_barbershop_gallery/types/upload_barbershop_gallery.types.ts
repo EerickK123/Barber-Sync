@@ -9,3 +9,13 @@ export interface GalleryUploadResult {
   url: string;
   mediaType: GalleryMediaType;
 }
+
+export interface GalleryMutationResult extends GalleryUploadResult {
+  caption: string | null;
+  cleanupPending: boolean;
+}
+
+export interface GalleryDeleteResult {
+  deleted: boolean;
+  cleanupPending: boolean;
+}

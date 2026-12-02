@@ -31,6 +31,7 @@ export interface SubscriptionFeatureOptions {
   requestedCount?: number;
   verifiedDurationSeconds?: number;
   skipVideoDurationValidation?: boolean;
+  replacingExistingResource?: boolean;
 }
 
 const FEATURE_LIMITS: Record<
@@ -125,7 +126,10 @@ export const assertSubscriptionFeature = async (
   );
   const limit = Number(tier[FEATURE_LIMITS[feature]]);
 
-  if (currentCount + requestedCount > limit) {
+  const resourcesToAdd = options.replacingExistingResource
+    ? 0
+    : requestedCount;
+  if (currentCount + resourcesToAdd > limit) {
     return throwErrorHelper("ERROR.SUBSCRIPTION.LIMIT_REACHED", 403);
   }
 

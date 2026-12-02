@@ -8,12 +8,12 @@ import type { GalleryMediaType } from "../../../../global/lib/multer/gallery-upl
 
 export const findAdminIdByUserUuid = async (
   userUuid: string,
-  transaction: Transaction,
+  transaction?: Transaction,
 ): Promise<number | null> => {
   const admin = await Admin.findOne({
     where: { admin_user: userUuid },
     attributes: ["admin_id"],
-    transaction,
+    ...(transaction ? { transaction } : {}),
   });
 
   return admin ? (admin.getDataValue("admin_id") as number) : null;
@@ -22,7 +22,7 @@ export const findAdminIdByUserUuid = async (
 export const findOwnedBarbershop = async (
   barbershopId: number,
   adminId: number,
-  transaction: Transaction,
+  transaction?: Transaction,
   lock = false,
 ): Promise<boolean> => {
   const barbershop = await Barbershop.findOne({
@@ -31,12 +31,27 @@ export const findOwnedBarbershop = async (
       barbershop_admin: adminId,
     },
     attributes: ["barbershop_id"],
-    transaction,
-    ...(lock ? { lock: transaction.LOCK.UPDATE } : {}),
+    ...(transaction ? { transaction } : {}),
+    ...(lock && transaction ? { lock: transaction.LOCK.UPDATE } : {}),
   });
 
   return Boolean(barbershop);
 };
+
+export const findBarbershopGalleryItem = async (
+  barbershopId: number,
+  galleryId: number,
+  transaction?: Transaction,
+  lock = false,
+) =>
+  BarbershopGallery.findOne({
+    where: {
+      gallery_id: galleryId,
+      gallery_barbershop: barbershopId,
+    },
+    ...(transaction ? { transaction } : {}),
+    ...(lock && transaction ? { lock: transaction.LOCK.UPDATE } : {}),
+  });
 
 export const insertBarbershopGalleryItem = async (
   barbershopId: number,

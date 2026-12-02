@@ -2052,6 +2052,109 @@ function Run-Suite {
                 ExpectedStatus = "video/* con menos bytes que el WebM original"
                 ExpectedMessage = "${expectedBarbershopFolder}gallery/video/"
             })
+
+            $galleryImageId = if ($galleryUpload.BodyObj) {
+                [int]$galleryUpload.BodyObj.result.data.id
+            } else { 0 }
+            $galleryVideoId = if ($galleryVideoUpload.BodyObj) {
+                [int]$galleryVideoUpload.BodyObj.result.data.id
+            } else { 0 }
+            Invoke-BackendTest `
+                "Rechazar caption invalido de galeria" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryImageId" `
+                @{invalid_field="caption"} @(400) "ERROR.BARBERSHOP_GALLERY.INVALID_CAPTION" $authBusiness | Out-Null
+
+            $galleryCaption = "Doctor gallery caption $RunId"
+            $captionUpdate = Invoke-BackendTest `
+                "Actualizar caption de elemento de galeria" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryImageId" `
+                @{gallery_caption=$galleryCaption} @(200) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_UPDATED" $authBusiness
+            $captionUpdateValid = $captionUpdate.Status -eq 200 -and
+                $captionUpdate.BodyObj.result.data.id -eq $galleryImageId -and
+                $captionUpdate.BodyObj.result.data.caption -eq $galleryCaption
+            $script:Results.Add([pscustomobject]@{
+                Name = "Caption de galeria actualizado"
+                Passed = $captionUpdateValid
+                Status = if($captionUpdateValid){"caption guardado"}else{"caption no coincide"}
+                ExpectedStatus = "200; caption actualizado en el mismo gallery_id"
+                ExpectedMessage = "El archivo y el id deben conservarse"
+            })
+            $clearGalleryCaption = Invoke-BackendTest `
+                "Limpiar caption de foto de galeria" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryImageId" `
+                @{gallery_caption=""} @(200) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_UPDATED" $authBusiness
+            $clearGalleryCaptionValid = $clearGalleryCaption.Status -eq 200 -and
+                $null -eq $clearGalleryCaption.BodyObj.result.data.caption
+            $script:Results.Add([pscustomobject]@{
+                Name = "Caption vacio se guarda como null"
+                Passed = $clearGalleryCaptionValid
+                Status = if($clearGalleryCaptionValid){"caption limpiado"}else{"caption no se limpio"}
+                ExpectedStatus = "200; caption=null"
+                ExpectedMessage = "Una cadena vacia elimina el caption existente"
+            })
+            Invoke-BackendTest `
+                "Restaurar caption para verificar perfil publico" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryImageId" `
+                @{gallery_caption=$galleryCaption} @(200) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_UPDATED" $authBusiness | Out-Null
+
+            Invoke-BackendTest `
+                "Rechazar reemplazo con tipo de medio incorrecto" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryVideoId/photos" `
+                @{} @(409) "ERROR.BARBERSHOP_GALLERY.MEDIA_TYPE_MISMATCH" $authBusiness | Out-Null
+
+            $oldGalleryImageUrl = $galleryUrl
+            $replacementGalleryImage = New-TestImage "barber-doctor-gallery-replacement-$RunId"
+            $replacementGalleryImageResponse = Invoke-BackendTest `
+                "Reemplazar foto existente de galeria" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryImageId/photos" `
+                @{} @(200) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_UPDATED" $authBusiness `
+                -MultipartFiles @{gallery_file=$replacementGalleryImage}
+            $replacementGalleryImageData = if ($replacementGalleryImageResponse.BodyObj) {
+                $replacementGalleryImageResponse.BodyObj.result.data
+            } else { $null }
+            $replacementGalleryImageUrl = $replacementGalleryImageData.url
+            if ($replacementGalleryImageUrl) {
+                Add-CloudinaryAsset $replacementGalleryImageUrl
+            }
+            $replacementGalleryImageValid = $replacementGalleryImageResponse.Status -eq 200 -and
+                $replacementGalleryImageData.id -eq $galleryImageId -and
+                $replacementGalleryImageData.mediaType -eq "photo" -and
+                $replacementGalleryImageUrl -ne $oldGalleryImageUrl -and
+                $replacementGalleryImageData.cleanupPending -eq $false
+            $script:Results.Add([pscustomobject]@{
+                Name = "Reemplazar foto conserva id y limpia asset previo"
+                Passed = $replacementGalleryImageValid
+                Status = if($replacementGalleryImageValid){"foto reemplazada"}else{"reemplazo o limpieza incompleta"}
+                ExpectedStatus = "200; mismo id, URL nueva y cleanupPending=false"
+                ExpectedMessage = "El asset anterior se elimina despues del commit"
+            })
+
+            $oldGalleryVideoUrl = $galleryVideoUrl
+            $replacementGalleryVideo = New-TestVideo "barber-doctor-gallery-video-replacement-$RunId"
+            $replacementGalleryVideoResponse = Invoke-BackendTest `
+                "Reemplazar video existente de galeria" `
+                "PATCH" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryVideoId/videos" `
+                @{} @(200) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_UPDATED" $authBusiness `
+                -MultipartFiles @{gallery_file=$replacementGalleryVideo}
+            $replacementGalleryVideoData = if ($replacementGalleryVideoResponse.BodyObj) {
+                $replacementGalleryVideoResponse.BodyObj.result.data
+            } else { $null }
+            $replacementGalleryVideoUrl = $replacementGalleryVideoData.url
+            if ($replacementGalleryVideoUrl) {
+                Add-CloudinaryAsset $replacementGalleryVideoUrl -ResourceType "video"
+            }
+            $replacementGalleryVideoValid = $replacementGalleryVideoResponse.Status -eq 200 -and
+                $replacementGalleryVideoData.id -eq $galleryVideoId -and
+                $replacementGalleryVideoData.mediaType -eq "video" -and
+                $replacementGalleryVideoUrl -ne $oldGalleryVideoUrl -and
+                $replacementGalleryVideoData.cleanupPending -eq $false
+            $script:Results.Add([pscustomobject]@{
+                Name = "Reemplazar video conserva id y limpia asset previo"
+                Passed = $replacementGalleryVideoValid
+                Status = if($replacementGalleryVideoValid){"video reemplazado"}else{"reemplazo o limpieza incompleta"}
+                ExpectedStatus = "200; mismo id, URL nueva y cleanupPending=false"
+                ExpectedMessage = "Cloudinary elimina el recurso de tipo video anterior"
+            })
         }
 
         Invoke-BackendTest `
@@ -2229,6 +2332,52 @@ function Run-Suite {
             ExpectedStatus = "servicio con icon, duration y price"
             ExpectedMessage = "El id, icono, duracion y precio deben coincidir"
         })
+        if (!$script:SkipCloudinary) {
+            $publicGalleryImage = @(
+                $barbershopProfileResponse.BodyObj.result.data.barbershop_info.gallery_media |
+                    Where-Object { [int]$_.id -eq $galleryImageId }
+            ) | Select-Object -First 1
+            $publicGalleryCaptionValid = $null -ne $publicGalleryImage -and
+                $publicGalleryImage.caption -eq $galleryCaption -and
+                $publicGalleryImage.url -eq $replacementGalleryImageUrl
+            $script:Results.Add([pscustomobject]@{
+                Name = "Perfil publico expone caption y URL actualizados"
+                Passed = $publicGalleryCaptionValid
+                Status = if($publicGalleryCaptionValid){"caption y URL visibles"}else{"datos de galeria no actualizados"}
+                ExpectedStatus = "gallery_media refleja caption y URL de reemplazo"
+                ExpectedMessage = "La salida publica no debe conservar el archivo anterior"
+            })
+
+            $deleteGalleryImage = Invoke-BackendTest `
+                "Eliminar foto de galeria y asset Cloudinary" `
+                "DELETE" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryImageId" `
+                $null @(200) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_DELETED" $authBusiness
+            $deleteGalleryImageValid = $deleteGalleryImage.Status -eq 200 -and
+                $deleteGalleryImage.BodyObj.result.data.deleted -eq $true -and
+                $deleteGalleryImage.BodyObj.result.data.cleanupPending -eq $false
+            $script:Results.Add([pscustomobject]@{
+                Name = "Eliminar foto elimina fila y asset"
+                Passed = $deleteGalleryImageValid
+                Status = if($deleteGalleryImageValid){"foto eliminada"}else{"eliminacion incompleta"}
+                ExpectedStatus = "deleted=true; cleanupPending=false"
+                ExpectedMessage = "La fila y el archivo de imagen desaparecen"
+            })
+
+            $deleteGalleryVideo = Invoke-BackendTest `
+                "Eliminar video de galeria y asset Cloudinary" `
+                "DELETE" "$BaseUri/api/private/business/barbershops/$BarbershopId/gallery/$galleryVideoId" `
+                $null @(200) "SUCCESS.BARBERSHOP_GALLERY.MEDIA_DELETED" $authBusiness
+            $deleteGalleryVideoValid = $deleteGalleryVideo.Status -eq 200 -and
+                $deleteGalleryVideo.BodyObj.result.data.deleted -eq $true -and
+                $deleteGalleryVideo.BodyObj.result.data.cleanupPending -eq $false
+            $script:Results.Add([pscustomobject]@{
+                Name = "Eliminar video elimina fila y asset"
+                Passed = $deleteGalleryVideoValid
+                Status = if($deleteGalleryVideoValid){"video eliminado"}else{"eliminacion incompleta"}
+                ExpectedStatus = "deleted=true; cleanupPending=false"
+                ExpectedMessage = "La fila y el recurso de tipo video desaparecen"
+            })
+        }
 
         $bogotaNow = [TimeZoneInfo]::ConvertTimeFromUtc(
             [DateTime]::UtcNow,

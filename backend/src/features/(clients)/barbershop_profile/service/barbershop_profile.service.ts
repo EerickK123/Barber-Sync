@@ -77,6 +77,7 @@ const mapGalleryMedia = (
     id: item.gallery_id,
     url: item.gallery_url,
     mediaType: item.gallery_media_type,
+    caption: item.gallery_caption,
   }));
 
 const calculateSlots = (open: string, close: string): number =>
