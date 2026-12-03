@@ -5,6 +5,7 @@ import { pipeline } from "node:stream";
 import type { UploadApiOptions } from "cloudinary";
 import type { StorageEngine } from "multer";
 import { cloudinary as configuredCloudinary } from ".";
+import { db_pool } from "../../db/config/db-config";
 import { Barbershop } from "../../db/model/tables/barbershop/barbershop.model";
 import { getBarbershopGalleryFolder } from "../cloudinary/cloudinary-folders";
 
@@ -73,66 +74,164 @@ class GalleryCloudinaryStorage implements StorageEngine {
             },
           ];
     void (async () => {
-      const barbershop = await Barbershop.findByPk(barbershopId, {
-        attributes: ["barbershop_name"],
-      });
-      if (!barbershop) {
-        throw Object.assign(new Error("ERROR.BARBERSHOP.NOT_FOUND"), {
-          status: 404,
-        });
-      }
+      const transaction = await db_pool.transaction();
+      let uploadPublicId: string | undefined;
+      let uploadResponse:
+        | {
+            public_id: string;
+            secure_url: string;
+            bytes: number;
+            duration?: number;
+          }
+        | undefined;
+      let streamCompleted = false;
+      let uploadCompleted = false;
+      let transactionSettled = false;
 
-      const barbershopName = barbershop.getDataValue(
-        "barbershop_name",
-      ) as string;
-      const uploadOptions: UploadApiOptions = {
-        folder: getBarbershopGalleryFolder(
-          barbershopId,
-          barbershopName,
-          this.mediaType,
-        ),
-        resource_type: resourceType,
-        allowed_formats: formats,
-        transformation,
-        use_filename: false,
-        unique_filename: true,
+      const removeUploadedAsset = async (): Promise<void> => {
+        if (!uploadPublicId) return;
+        try {
+          await configuredCloudinary.uploader.destroy(uploadPublicId, {
+            resource_type: resourceType,
+            invalidate: true,
+          });
+        } catch (cleanupError) {
+          console.error(
+            `No se pudo limpiar el asset de galería ${uploadPublicId}:`,
+            cleanupError,
+          );
+        }
       };
 
-      const uploadStream = configuredCloudinary.uploader.upload_stream(
-        uploadOptions,
-        (error, response) => {
-          if (error) {
-            finish(normalizeUploadError(error));
-            return;
-          }
-          if (!response?.secure_url || !response.public_id) {
-            finish(new Error("ERROR.BARBERSHOP_GALLERY.UPLOAD_FAILED"));
-            return;
-          }
+      const fail = async (error: Error): Promise<void> => {
+        if (transactionSettled) {
+          await removeUploadedAsset();
+          return;
+        }
+        transactionSettled = true;
+        try {
+          await transaction.rollback();
+        } catch (rollbackError) {
+          console.error(
+            "No se pudo liberar el bloqueo de la carga de galería:",
+            rollbackError,
+          );
+        }
+        await removeUploadedAsset();
+        finish(error);
+      };
 
-          const duration = Number(response.duration);
-          const fileInfo: Partial<Express.Multer.File> & {
-            duration?: number;
-          } = {
-            path: response.secure_url,
-            size: response.bytes,
-            filename: response.public_id,
-            ...(this.mediaType === "video" &&
-            Number.isFinite(duration) &&
-            duration > 0
-              ? { duration }
-              : {}),
-          };
+      const completeUpload = async (): Promise<void> => {
+        if (
+          transactionSettled ||
+          !streamCompleted ||
+          !uploadCompleted
+        ) {
+          return;
+        }
+        if (!uploadResponse) {
+          await fail(new Error("ERROR.BARBERSHOP_GALLERY.UPLOAD_FAILED"));
+          return;
+        }
+
+        const duration = Number(uploadResponse.duration);
+        const fileInfo: Partial<Express.Multer.File> & {
+          duration?: number;
+        } = {
+          path: uploadResponse.secure_url,
+          size: uploadResponse.bytes,
+          filename: uploadResponse.public_id,
+          ...(this.mediaType === "video" &&
+          Number.isFinite(duration) &&
+          duration > 0
+            ? { duration }
+            : {}),
+        };
+
+        try {
+          await transaction.commit();
+          transactionSettled = true;
           finish(undefined, fileInfo);
-        },
-      );
+        } catch (error) {
+          await fail(
+            error instanceof Error ? error : new Error(String(error)),
+          );
+        }
+      };
 
-      pipeline(file.stream, uploadStream, (error) => {
-        if (error) finish(error);
-      });
-    })().catch((error: unknown) =>
-      finish(error instanceof Error ? error : new Error(String(error))),
-    );
+      try {
+        // Hold the shop lock through upload so deletion cannot miss an in-flight asset.
+        const barbershop = await Barbershop.findByPk(barbershopId, {
+          attributes: ["barbershop_name"],
+          transaction,
+          lock: transaction.LOCK.SHARE,
+        });
+        if (!barbershop) {
+          await fail(
+            Object.assign(new Error("ERROR.BARBERSHOP.NOT_FOUND"), {
+              status: 404,
+            }),
+          );
+          return;
+        }
+
+        const barbershopName = barbershop.getDataValue(
+          "barbershop_name",
+        ) as string;
+        const uploadOptions: UploadApiOptions = {
+          folder: getBarbershopGalleryFolder(
+            barbershopId,
+            barbershopName,
+            this.mediaType,
+          ),
+          resource_type: resourceType,
+          allowed_formats: formats,
+          transformation,
+          use_filename: false,
+          unique_filename: true,
+        };
+
+        const uploadStream = configuredCloudinary.uploader.upload_stream(
+          uploadOptions,
+          (error, response) => {
+            if (response?.public_id) uploadPublicId = response.public_id;
+            if (error) {
+              uploadCompleted = true;
+              void fail(normalizeUploadError(error));
+              return;
+            }
+            if (!response?.secure_url || !response.public_id) {
+              uploadCompleted = true;
+              void fail(new Error("ERROR.BARBERSHOP_GALLERY.UPLOAD_FAILED"));
+              return;
+            }
+
+            uploadResponse = response;
+            uploadCompleted = true;
+            if (transactionSettled) {
+              void removeUploadedAsset();
+              return;
+            }
+            void completeUpload();
+          },
+        );
+
+        pipeline(file.stream, uploadStream, (error) => {
+          if (error) {
+            void fail(error);
+            return;
+          }
+          streamCompleted = true;
+          void completeUpload();
+        });
+      } catch (error) {
+        await fail(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      }
+    })().catch((error: unknown) => {
+      finish(error instanceof Error ? error : new Error(String(error)));
+    });
   }
 
   _removeFile(

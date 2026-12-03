@@ -9,6 +9,10 @@ export const getBarbershopCloudinaryRoot = (
 ): string =>
   `${CLOUDINARY_ROOT}/barbershops/${barbershopId}_${toFolderSlug(barbershopName)}`;
 
+export const getBarbershopCloudinaryAssetPrefix = (
+  barbershopId: number,
+): string => `${CLOUDINARY_ROOT}/barbershops/${barbershopId}_`;
+
 export const getBarbershopGalleryFolder = (
   barbershopId: number,
   barbershopName: string,
