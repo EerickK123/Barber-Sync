@@ -1,6 +1,6 @@
 import { Router } from "express";
 import authRoutes from "./(global)/sessions/login/auth.route";
-import clientPublicRoutes from "./(clients)/clients.public.feature.routes";
+import clientPublicRoutes from "./(clients)/clients.public.routes";
 import employeePublicRoutes from "./(employees)/employees.public.routes";
 import refreshSessionRoutes from "./(global)/sessions/refresh/refresh_session.route";
 import { appOriginMiddleware } from "../global/middlewares";

@@ -2,7 +2,7 @@ import { Router } from "express";
 import {
   getBusinessSubscriptionController,
   getBusinessSubscriptionHistoryController,
-} from "./get_business_subscription.controller";
+} from "./manage/get_business_subscription.controller";
 
 const router = Router();
 

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getBusinessPlanTiersController } from "./get_business_subscription.controller";
+import { getBusinessPlanTiersController } from "./manage/get_business_subscription.controller";
 
 const router = Router();
 

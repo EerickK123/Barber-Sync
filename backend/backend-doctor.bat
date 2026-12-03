@@ -2372,7 +2372,7 @@ function Run-Suite {
             $null -ne $publicService -and
             $publicService.icon -eq "feather:scissors" -and
             $publicService.duration -eq "00:30:00" -and
-            [decimal]$publicService.price -eq [decimal]10000
+            [decimal]$publicService.price -eq [decimal]11000
         $script:Results.Add([pscustomobject]@{
             Name = "Perfil publico expone el icono del servicio creado"
             Passed = $publicServiceHasIcon

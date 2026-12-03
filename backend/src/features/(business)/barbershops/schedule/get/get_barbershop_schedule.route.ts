@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { getBarbershopScheduleController } from "../controller/manage_barbershop_schedule.controller";
-import { barbershopScheduleParamsValidator } from "../validator/manage_barbershop_schedule.validator";
+import { getBarbershopScheduleController } from "../manage/controller/manage_barbershop_schedule.controller";
+import { barbershopScheduleParamsValidator } from "../manage/validator/manage_barbershop_schedule.validator";
 
 const router = Router();
 

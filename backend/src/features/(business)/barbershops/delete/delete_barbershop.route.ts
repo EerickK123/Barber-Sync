@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { ownedBarbershopIdValidator } from "../get_owned/validator/get_owned_barbershops.validator";
-import { deleteBarbershopController } from "./delete_barbershop.controller";
+import { deleteBarbershopController } from "./controller/delete_barbershop.controller";
 
 const router = Router();
 

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import clientsPrivateRoutes from "./(clients)/clients.private.features.routes";
+import clientsPrivateRoutes from "./(clients)/clients.private.routes";
 import employeePrivateRoutes from "./(employees)/employees.private.routes";
 import {
   appOriginMiddleware,
