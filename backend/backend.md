@@ -29,7 +29,7 @@ Se inspeccionaron 184 archivos `.ts` en `src`; la raíz del backend también con
 - `src\index.ts`: valida el entorno antes de cargar la app, selecciona el puerto, espera la inicialización de la app y activa cron.
 - `src\global\config\env.config.ts`: carga el entorno, valida `JWT_SECRET` al arrancar y expone el secreto ya inicializado a autenticación y emisión de tokens.
 - `src\router\router.ts`: montaje de `/public` y `/private`.
-- `src\features\`: routers y funcionalidades por `(global)`, `(clients)`, `(employees)`, `(business)`.
+- `src\features\`: routers y funcionalidades por rol (`(global)`, `(clients)`, `(employees)`, `(business)`), agrupadas por recurso y separadas por operación cuando hay varias.
 - `src\global\`: Sequelize, asociaciones, middlewares, helpers, tipos, librerías y cron.
 
 ## 2. Stack, configuración y scripts
@@ -82,7 +82,7 @@ No se registra `express.urlencoded()` ni límite JSON personalizado. Cargas mult
 
 ## 4. Arquitectura por features y flujo de petición
 
-En general cada feature agrupa `route`, `validator`, `controller`, `service`, `model`, `types` (presencia/orden variables). Flujo: Express parser → router raíz → auth/origen/rol → router de feature → validador → controller → service → modelo de acceso a datos/Sequelize → respuesta. Los controladores async capturan errores y llaman `next(error)`; algunos validadores responden directamente. `model` en features suele ser funciones de consulta, no una clase Sequelize; entidades Sequelize están centralizadas en `global/db/model/tables`.
+La estructura agrupa las features bajo `(rol)/<recurso>`. Cuando un recurso tiene varias operaciones, cada una vive en su subcarpeta, como `(business)/services/create`, `get`, `update` y `delete`; si sólo tiene una operación, sus archivos quedan directamente en el recurso para evitar carpetas contenedoras sin aportar organización. Las altas de cliente y empleado se agrupan en `(clients)/profiles/create` y `(employees)/profiles/create`. Cada archivo de rutas declara un único verbo HTTP. Las operaciones que comparten lógica pueden reutilizar controller/model/service/validator bajo la carpeta del recurso, sin mezclar los verbos en el router. Los routers agregadores conservan los mismos prefijos y paths externos. Flujo: Express parser → router raíz → auth/origen/rol → router agregador → router de operación → validador → controller → service → modelo de acceso a datos/Sequelize → respuesta. Los controladores async capturan errores y llaman `next(error)`; algunos validadores responden directamente. `model` en features suele ser funciones de consulta, no una clase Sequelize; entidades Sequelize están centralizadas en `global/db/model/tables`.
 
 ## 5. Middlewares, respuestas y errores
 
@@ -198,7 +198,7 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 
 ### `(global)`
 
-#### `auth`
+#### `sessions/login`
 - `auth.route.ts`: `POST /login`.
 - `validator/auth.validator.ts`: valida email y password de 6–128.
 - `controller/auth.controller.ts`: lee email/password, origen y User-Agent; devuelve tokens.
@@ -206,26 +206,26 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 - `model/auth.model.ts`: `User.findOne` por `user_email`.
 - `types/auth.types.ts`: `authDTO` con email/password.
 
-#### `refresh_session`
+#### `sessions/refresh`
 - Route `POST /refresh`; validator exige refresh token no vacío; controller extrae token/UA y responde.
 - Service emite un secreto aleatorio de 32 bytes, persiste su hash SHA-256, consulta por `rt_id`, valida expiración y compara el hash con `timingSafeEqual`; rota el secreto y firma JWT 7m. Vigencia refresh: 30 días.
 - Model consulta token activo por id, obtiene usuario, hace compare-and-replace del hash durante la rotación o upsert por usuario/device en el login.
 - Types: DTO/respuesta y estructuras de token/usuario.
 
-#### `revoke_session`
+#### `sessions/revoke`
 - Route `DELETE /revoke`, montada bajo `/api/private/session` y protegida por JWT; acepta los tres orígenes y todos los roles autenticados.
 - Validator exige `refresh_token`; service verifica que el token tenga formato correcto, corresponda al usuario del access JWT y su secreto coincida con el hash guardado.
 - Model elimina sólo esa fila usando `rt_id`, `rt_user` y el hash previo como condición atómica. No revoca otras sesiones del usuario.
 - El access JWT actual permanece utilizable hasta que expire, como máximo en 7 minutos.
 
-#### `register_push_token`
+#### `notifications` (registro de push token)
 - Route `POST /registerPushToken` bajo private notifications.
 - Validator intenta validar token y tipo de dispositivo.
 - Controller extrae UUID, token y device type de body.
 - Service delega; model llama `NotificationToken.upsert`.
 - Types: enum `ios|android|web`, DTO en camelCase.
 
-#### `create_user` (utilidad, sin endpoint propio)
+#### `users` (utilidad, sin endpoint propio)
 - `index.ts` exporta schema/service/DTO.
 - `schema/create_user.schema.ts`: nombre/apellido trim 2–128, email, password 6–128, teléfono 7–15 con dígitos/`+`.
 - `types/create_user.types.ts`: datos `user_*`, rol, uuid opcional, avatar.
@@ -238,15 +238,15 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 
 | Feature | Controller / service | Model, validator, types y route |
 |---|---|---|
-| `create_client` | Controller extrae JSON multipart/wrapper, origen/UA/avatar, responde tokens y limpia Cloudinary ante error. Service crea User rol client y fila Client en una transacción, luego autentica. | Model `insertClient(uuid, transaction)`; validator aplica schema común y limpia archivo en error; types reutilizados de create_user; route POST `/` con Multer `user_avatar`. |
-| `client_profile` | Controller toma uuid JWT; service da 404 si falta y mapea name/lastName/email/avatar/phone. | Model consulta User por uuid y atributos perfil; types de respuesta persistida/salida; sin validator; GET `/`. |
-| `get_barbershops_by_client` | Controller uuid→lista; service pasa llamada. | Model barberías activas relacionadas por BarbershopByClient; sin validator/types propios; GET `/`. |
-| `barbershop_profile` | Controller body code + uuid; service arma perfil, servicios, staff y calendario 21 días desde lunes Bogotá; separa reservas propias. | Model eager-load barbería activa, Schedule, Gallery con tipo y caption, servicios, Employee activo, skills y reservas status 1 del rango; conserva `gallery` como URLs y agrega `gallery_media` con id/url/tipo/caption; validator regex AAA-000; POST `/`. |
-| `create_reservation` | Controller lee `reservation_info`; service abre transacción, bloquea la fila del empleado, valida fecha Bogotá, slots de 5 min, horario, existencia, employee-service y solapamiento, e inserta dentro de la misma transacción. | Model bloquea el empleado antes de leer reservas y carga horario/servicio/barbería y relación de servicio dentro de la transacción; validator body Zod; types `ICreateReservationData`; POST `/`. |
-| `get_client_reservations` | Controller parsea query y defaults; service status default 1, orden ASC para status 1 y DESC en otros, paginación/map output. | Model `findAndCountAll` y relaciones Status/Barbershop/Service/Employee/User; validator status 1–4 y page/limit dígitos; types response/filtros; GET `/`. |
-| `join_barbershop` | Controller UUID/code; service traduce no encontrada a 404 y repetida a 409. | Model busca barbería y `findOrCreate` BXC; validator regex AAA-000; DTO con code y uuid; POST `/`. |
-| `update_client_profile` | Controller extrae uuid/data `update-profile`; service valida password actual, hash nuevo, actualiza avatar y borra Cloudinary anterior; limpia nuevo avatar al fallar service. | Model busca/actualiza User; validator requiere todos los campos base y ambas contraseñas juntas; types `profile_info`; PATCH `/` con Multer avatar. |
-| `update_reservations` | Controller uuid + `reservation_info`; service bloquea la reserva dentro de una transacción, permite cancelar sólo con status 3 mientras está pendiente y reprograma con lock del empleado y validación de solapes. | Model carga/bloquea reserva por id+cliente, bloquea el empleado destino y carga validación dentro de la transacción; validator permite status literal 3; reservas no pendientes responden 409 `ERROR.RESERVATION.NOT_MODIFIABLE`; PATCH `/`. |
+| `profiles/create` | Controller extrae JSON multipart/wrapper, origen/UA/avatar, responde tokens y limpia Cloudinary ante error. Service crea User rol client y fila Client en una transacción, luego autentica. | Model `insertClient(uuid, transaction)`; validator aplica schema común y limpia archivo en error; types reutilizados de create_user; route POST `/` con Multer `user_avatar`. |
+| `profiles/get` | Controller toma uuid JWT; service da 404 si falta y mapea name/lastName/email/avatar/phone. | Model consulta User por uuid y atributos perfil; types de respuesta persistida/salida; sin validator; GET `/`. |
+| `barbershops/list` | Controller uuid→lista; service pasa llamada. | Model barberías activas relacionadas por BarbershopByClient; sin validator/types propios; GET `/`. |
+| `barbershops/profile` | Controller body code + uuid; service arma perfil, servicios, staff y calendario 21 días desde lunes Bogotá; separa reservas propias. | Model eager-load barbería activa, Schedule, Gallery con tipo y caption, servicios, Employee activo, skills y reservas status 1 del rango; conserva `gallery` como URLs y agrega `gallery_media` con id/url/tipo/caption; validator regex AAA-000; POST `/`. |
+| `reservations/create` | Controller lee `reservation_info`; service abre transacción, bloquea la fila del empleado, valida fecha Bogotá, slots de 5 min, horario, existencia, employee-service y solapamiento, e inserta dentro de la misma transacción. | Model bloquea el empleado antes de leer reservas y carga horario/servicio/barbería y relación de servicio dentro de la transacción; validator body Zod; types `ICreateReservationData`; POST `/`. |
+| `reservations/list` | Controller parsea query y defaults; service status default 1, orden ASC para status 1 y DESC en otros, paginación/map output. | Model `findAndCountAll` y relaciones Status/Barbershop/Service/Employee/User; validator status 1–4 y page/limit dígitos; types response/filtros; GET `/`. |
+| `barbershops/join` | Controller UUID/code; service traduce no encontrada a 404 y repetida a 409. | Model busca barbería y `findOrCreate` BXC; validator regex AAA-000; DTO con code y uuid; POST `/`. |
+| `profiles/update` | Controller extrae uuid/data `update-profile`; service valida password actual, hash nuevo, actualiza avatar y borra Cloudinary anterior; limpia nuevo avatar al fallar service. | Model busca/actualiza User; validator requiere todos los campos base y ambas contraseñas juntas; types `profile_info`; PATCH `/` con Multer avatar. |
+| `reservations/update` | Controller uuid + `reservation_info`; service bloquea la reserva dentro de una transacción, permite cancelar sólo con status 3 mientras está pendiente y reprograma con lock del empleado y validación de solapes. | Model carga/bloquea reserva por id+cliente, bloquea el empleado destino y carga validación dentro de la transacción; validator permite status literal 3; reservas no pendientes responden 409 `ERROR.RESERVATION.NOT_MODIFIABLE`; PATCH `/`. |
 
 ### `(employees)`
 
@@ -254,31 +254,30 @@ Las carpetas entre paréntesis son nombres reales. Las capas ausentes se indican
 
 | Feature | Controller / service | Model, validator, types y route |
 |---|---|---|
-| `create_employee` | Controller extrae data/avatar y emite tokens; service crea User rol Employee y ejecuta auth; no crea Employee profile. | Usa `create_user`; validator reutiliza schema y wrapper `create_client_data`; no tipos/model propios; POST `/` con Multer. |
-| `link_employee_to_barbershop` | Controller UUID + código; middleware valida el cupo de empleados del plan compartido del admin y el service repite la verificación bajo transacción antes de enlazar o reactivar el vínculo Employee y rotar el código privado. | Model lee Barbería, crea o reactiva Employee y actualiza código; validator regex privada; sin types propios; POST `/`. |
-| `unlink_from_barbershop` | El empleado autenticado identifica la barbería; el service desactiva únicamente su vínculo tras bloquear la fila y comprobar que no tenga citas futuras pendientes. | Model localiza el vínculo activo por UUID+barbería; la cuenta y las reservas históricas se conservan; DELETE `/barbershops/:barbershop_id/me`. |
-| `get_barbershop_services` | Controller obtiene UUID; service proyecta `{id,name}`. | Model localiza empleado activo y servicios de barbería; types `IBarbershopService`/`IServiceOutput`; sin validator; GET `/`. |
-| `sync_employee_services` | Controller recibe `service_ids`; service valida pertenencia a barbería y sincroniza. | Model obtiene empleado, cuenta IDs válidos, borra anteriores y bulk-create; validator array no vacío de positivos; sin types propios; POST `/`. |
-| `onboarding_status` | Controller UUID; service calcula `barbershopJoined` y `syncServices`. | Model busca empleado activo y cuenta skills; no validator/types. El service está en `service/onboarding_status.model.ts`; GET `/`. |
-| `get_employee_schedule` | Controller convierte query; service resuelve fechas Bogotá, paginación y shape de agenda. | Model consulta reservas con usuario cliente y servicio; validator fechas/status/page/limit; types de filtros; GET `/`. |
-| `cancel_reservation` | Controller toma UUID/param; service busca empleado, reserva pendiente y aplica corte de 30 min antes de cambiar status a 4. | Model consulta empleado/reserva y actualiza; validator valida `reservation_id`; DELETE `/cancelReservation/:reservation_id`, montado en `employees.private.routes.ts`. |
+| `profiles/create` | Controller extrae data/avatar y emite tokens; service crea User rol Employee y ejecuta auth; no crea Employee profile. | Usa `create_user`; validator reutiliza schema y wrapper `create_client_data`; no tipos/model propios; POST `/` con Multer. |
+| `barbershops/link` | Controller UUID + código; middleware valida el cupo de empleados del plan compartido del admin y el service repite la verificación bajo transacción antes de enlazar o reactivar el vínculo Employee y rotar el código privado. | Model lee Barbería, crea o reactiva Employee y actualiza código; validator regex privada; sin types propios; POST `/`. |
+| `barbershops/unlink` | El empleado autenticado identifica la barbería; el service desactiva únicamente su vínculo tras bloquear la fila y comprobar que no tenga citas futuras pendientes. | Model localiza el vínculo activo por UUID+barbería; la cuenta y las reservas históricas se conservan; DELETE `/barbershops/:barbershop_id/me`. |
+| `services/list_by_barbershop` | Controller obtiene UUID; service proyecta `{id,name}`. | Model localiza empleado activo y servicios de barbería; types `IBarbershopService`/`IServiceOutput`; sin validator; GET `/`. |
+| `services/sync` | Controller recibe `service_ids`; service valida pertenencia a barbería y sincroniza. | Model obtiene empleado, cuenta IDs válidos, borra anteriores y bulk-create; validator array no vacío de positivos; sin types propios; POST `/`. |
+| `profiles` (onboarding status) | Controller UUID; service calcula `barbershopJoined` y `syncServices`. | Model busca empleado activo y cuenta skills; no validator/types. Los archivos de esta operación quedan directamente bajo `profiles`; GET `/`. |
+| `schedule` | Controller convierte query; service resuelve fechas Bogotá, paginación y shape de agenda. | Model consulta reservas con usuario cliente y servicio; validator fechas/status/page/limit; types de filtros; GET `/`; archivos directamente bajo `schedule`. |
+| `reservations` (cancelación) | Controller toma UUID/param; service busca empleado, reserva pendiente y aplica corte de 30 min antes de cambiar status a 4. | Model consulta empleado/reserva y actualiza; validator valida `reservation_id`; DELETE `/cancelReservation/:reservation_id`, montado en `employees.private.routes.ts`; archivos directamente bajo `reservations`. |
 
 ### `(business)`
 
-- `create_business_admin`: subrouter interno declara POST `/` (avatar+validator+controller); controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User, Admin y la suscripción Inicial/Prueba del admin en una transacción, luego autentica; model inserta Admin; types extienden createUserDTO.
-- `create_barbershop`: route multipart, middleware valida el máximo de barberías del plan del admin antes de procesar uploads; el service vuelve a comprobar el límite bajo bloqueo transaccional y crea códigos y barbería inactiva. Guarda las imágenes temporalmente en disco y, cuando ya conoce ID y nombre normalizado, las sube a `barbernow/barbershops/{id}_{slug}/profile/profile_picture` y `/profile/cover`; si falla la subida o actualización, elimina los assets remotos y la barbería incompleta. Todas las barberías del admin comparten su suscripción.
-- `update_barbershop`: PATCH de barbería propia. Valida datos parciales y archivos opcionales; bloquea la fila durante la actualización transaccional. Cuando se reemplazan perfil o portada, primero sube el nuevo asset a Cloudinary usando el slug actualizado, guarda la nueva URL y confirma la transacción; después elimina el asset anterior. Si la escritura falla, revierte y limpia los assets nuevos. Si falla la limpieza posterior al commit, devuelve una advertencia explícita en `cleanupPending`; sin archivo nuevo conserva la URL existente, incluso si cambia el nombre.
-- `upload_barbershop_gallery`: POST `/barbershops/:barbershop_id/gallery/photos` y `/videos` agrega medios; los PATCH `/gallery/:gallery_id` edita el caption, y `/photos` o `/videos` reemplaza el archivo del tipo correspondiente; DELETE `/gallery/:gallery_id` elimina el elemento. Las mutaciones validan propiedad. Las cargas nuevas comprueban cuota; los reemplazos no suman una plaza y, para video, vuelven a verificar la duración real reportada por Cloudinary. Acepta JPEG/PNG/WebP (5 MiB) y MP4/MOV/WebM (25 MiB), exige coincidencia extensión/MIME y restringe los formatos detectados por Cloudinary. El storage transmite con `pipeline` a `barbernow/barbershops/{id}_{slug}/gallery/pictures` o `/gallery/video`, con transformaciones y límite 1080×1080. En reemplazo, actualiza la fila en transacción y elimina el asset anterior después del commit; en eliminación, confirma la baja de la fila antes de limpiar el asset. Fallos de limpieza se informan en `cleanupPending`. La galería pública conserva `gallery` (array URL) y `gallery_media` incluye id, URL, tipo y caption.
-- `create_barbershop_service`: crea un servicio para una barbería propia; valida nombre, duración compatible con slots de reservas, precio e identificador de icono, y repite la comprobación de propiedad y cuota del plan dentro de una transacción.
-- `remove_employee_from_barbershop`: permite al administrador retirar un vínculo de empleado de su barbería. Solo desactiva `employee_is_active`; rechaza la operación con 409 si existen reservas futuras pendientes y conserva la cuenta, los servicios asignados y el historial de reservas.
-- `manage_barbershop_schedule`: GET consulta y PUT reemplaza el horario semanal de una barbería propia. Cada cambio usa la fila de esa barbería como lock y guarda `TIME` en hora local (`HH:mm:00`), consistente con las reservas que usan `America/Bogota`; domingo es 0 y sábado 6, igual que Day.js. Cada barbería tiene registros independientes aunque compartan admin.
-- `get_owned_barbershops`: GET lista y detalle valida propiedad por el admin autenticado. El detalle agrega horario y metadatos de galería para administrar cada barbería de forma independiente.
-- `get_business_reservations`: consulta reservas de una barbería propia con filtros de fechas/status/empleado y paginación; la cancelación sólo acepta status 1 y hace una actualización condicional a status 4, sin borrar historial.
-- `get_barbershop_employees`: lista empleados vinculados, activos por defecto y con datos de usuario/servicios activos; `include_inactive=true` permite ver vínculos desactivados.
-- `manage_barbershop_services`: lista servicios y permite editar campos, desactivar lógicamente y reactivar. Los servicios con reservas históricas no permiten cambios que alteren nombre, duración, precio o icono; la baja lógica preserva la fila y reservas. Sólo servicios activos se muestran públicamente, se aceptan para nuevas reservas y consumen cuota.
-- `get_business_subscription`: el BusinessAdmin consulta su plan/consumo/historial; `/api/public/business/plans` devuelve el catálogo. Las fechas manuales viven en `active_subscriptions`; al vencer un plan pago, la tarea horaria registra el evento y vuelve a tier 0 sin eliminar recursos. La asignación/renovación manual por superadmin queda para el siguiente bloque de endpoints.
-- `get_barbershop_private_code`: GET `/:barbershop_id`; valida ID positivo y devuelve `{id,name,privateCode}` sólo cuando esa barbería pertenece al BusinessAdmin autenticado.
-- `rotate_barbershop_private_code`: POST `/:barbershop_id`; valida propiedad, bloquea la barbería dentro de una transacción, genera un código con reintento ante colisión y reemplaza el anterior.
+- `admins`: el router de registro declara POST `/` (avatar+validator+controller) y se monta en `/register`; controller usa wrapper `create_admin_data`, responde 201 tokens. Validator extiende schema user con `admin_phone_alt` opcional/null. Service crea User, Admin y la suscripción Inicial/Prueba del admin en una transacción, luego autentica; model inserta Admin; types extienden createUserDTO.
+- `barbershops/create`: route multipart, middleware valida el máximo de barberías del plan del admin antes de procesar uploads; el service vuelve a comprobar el límite bajo bloqueo transaccional y crea códigos y barbería inactiva. Guarda las imágenes temporalmente en disco y, cuando ya conoce ID y nombre normalizado, las sube a `barbernow/barbershops/{id}_{slug}/profile/profile_picture` y `/profile/cover`; si falla la subida o actualización, elimina los assets remotos y la barbería incompleta. Todas las barberías del admin comparten su suscripción.
+- `barbershops/update`: PATCH de barbería propia. Valida datos parciales y archivos opcionales; bloquea la fila durante la actualización transaccional. Cuando se reemplazan perfil o portada, primero sube el nuevo asset a Cloudinary usando el slug actualizado, guarda la nueva URL y confirma la transacción; después elimina el asset anterior. Si la escritura falla, revierte y limpia los assets nuevos. Si falla la limpieza posterior al commit, devuelve una advertencia explícita en `cleanupPending`; sin archivo nuevo conserva la URL existente, incluso si cambia el nombre.
+- `gallery/create`, `gallery/update` y `gallery/delete`: las rutas POST crean medios, PATCH actualiza caption o reemplaza el asset y DELETE elimina el elemento; cada router declara sólo su verbo HTTP. Las mutaciones validan propiedad. Las cargas nuevas comprueban cuota; los reemplazos no suman una plaza y, para video, vuelven a verificar la duración real reportada por Cloudinary. Acepta JPEG/PNG/WebP (5 MiB) y MP4/MOV/WebM (25 MiB), exige coincidencia extensión/MIME y restringe los formatos detectados por Cloudinary. El storage transmite con `pipeline` a `barbernow/barbershops/{id}_{slug}/gallery/pictures` o `/gallery/video`, con transformaciones y límite 1080×1080. En reemplazo, actualiza la fila en transacción y elimina el asset anterior después del commit; en eliminación, confirma la baja de la fila antes de limpiar el asset. Fallos de limpieza se informan en `cleanupPending`. La galería pública conserva `gallery` (array URL) y `gallery_media` incluye id, URL, tipo y caption.
+- `services/create`, `services/get`, `services/update` y `services/delete`: cada router tiene un único verbo HTTP. Crear valida nombre, duración compatible con slots de reservas, precio e identificador de icono y repite propiedad/cuota dentro de una transacción. La administración lista, edita, desactiva lógicamente y reactiva servicios; cambios que alteren un servicio con reservas históricas se rechazan. La baja lógica preserva la fila y reservas; sólo servicios activos se muestran públicamente, se aceptan para nuevas reservas y consumen cuota.
+- `employees/remove_from_barbershop`: permite al administrador retirar un vínculo de empleado de su barbería. Solo desactiva `employee_is_active`; rechaza la operación con 409 si existen reservas futuras pendientes y conserva la cuenta, los servicios asignados y el historial de reservas.
+- `barbershops/schedule/get` y `barbershops/schedule/update`: GET consulta y PUT reemplaza el horario semanal de una barbería propia. Cada cambio usa la fila de esa barbería como lock y guarda `TIME` en hora local (`HH:mm:00`), consistente con las reservas que usan `America/Bogota`; domingo es 0 y sábado 6, igual que Day.js. Cada barbería tiene registros independientes aunque compartan admin.
+- `barbershops/get_owned`: GET lista y detalle valida propiedad por el admin autenticado. El detalle agrega horario y metadatos de galería para administrar cada barbería de forma independiente.
+- `reservations/get` y `reservations/cancel`: GET lista reservas de una barbería propia con filtros de fechas/status/empleado y paginación; PATCH sólo cancela reservas status 1 mediante una actualización condicional a status 4, sin borrar historial.
+- `employees/list_by_barbershop`: lista empleados vinculados, activos por defecto y con datos de usuario/servicios activos; `include_inactive=true` permite ver vínculos desactivados.
+- `subscriptions`: los archivos del GET de plan/consumo/historial y del catálogo de tiers quedan directamente bajo el recurso; `/api/public/business/plans` devuelve el catálogo. Las fechas manuales viven en `active_subscriptions`; al vencer un plan pago, la tarea horaria registra el evento y vuelve a tier 0 sin eliminar recursos. La asignación/renovación manual por superadmin queda para el siguiente bloque de endpoints.
+- `barbershops/get_private_code`: GET `/:barbershop_id`; valida ID positivo y devuelve `{id,name,privateCode}` sólo cuando esa barbería pertenece al BusinessAdmin autenticado.
+- `barbershops/rotate_private_code`: POST `/:barbershop_id`; valida propiedad, bloquea la barbería dentro de una transacción, genera un código con reintento ante colisión y reemplaza el anterior.
 - `business.private.routes.ts`: monta altas/edición/listado de barberías, servicios y empleados, reservas, suscripciones, consulta/rotación del código privado, galería y horario; `features.private.routes.ts` restringe el subrouter a `x-business-app` y `BusinessAdmin`.
 
 ## 9. Archivos globales y de entrada
@@ -379,7 +378,7 @@ Las relaciones de varios a varios se representan mediante tablas/entidades join 
 
 ## 12. Convenciones observadas
 
-- **Dominios/capas:** grupos entre paréntesis `(clients)`, `(employees)`, `(global)`, `(business)`; carpetas de feature `snake_case`; capas frecuentes `controller`, `model`, `service`, `types`, `validator`, y `schema` en create_user.
+- **Dominios/capas:** grupos entre paréntesis `(clients)`, `(employees)`, `(global)`, `(business)`; features agrupadas como `(rol)/<recurso>`, con subcarpetas `snake_case` sólo cuando hay varias operaciones; capas frecuentes `controller`, `model`, `service`, `types`, `validator` y `schema`.
 - **Archivos:** mayormente `snake_case.ts`; sufijos típicos `.route.ts`, `.validator.ts`, `.service.ts`, `.model.ts`, `.types.ts`. Excepciones: agregadores `*.routes.ts`, `sync_employee_services.ts` sin sufijo controller, `get_reservations.route.ts`, `update_reservation.route.ts`, `service/onboarding_status.model.ts`.
 - **Variables/funciones:** usualmente `camelCase`; DTO/columnas y parte de variables usan `snake_case`; constantes de límites/defaults en `UPPER_SNAKE_CASE` (`MAX_FILE_SIZE`, `DEFAULT_LIMIT`).
 - **Tipos:** interfaces suelen llevar `I` + PascalCase; algunos DTO no (`authDTO`, `createUserDTO`, `joinClientToBarbershopByCodeDTO`).

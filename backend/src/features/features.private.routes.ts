@@ -6,9 +6,9 @@ import {
   roleRequiredMiddleware,
 } from "../global/middlewares";
 import { AppOrigin, UserRole } from "../global/types/global-types";
-import registerPushTokenroute from "./(global)/register_push_token/register_push_token.route";
+import registerPushTokenroute from "./(global)/notifications/register_push_token.route";
 import businessPrivateRoutes from "./(business)/business.private.routes";
-import revokeSessionRoute from "./(global)/revoke_session/revoke_session.route";
+import revokeSessionRoute from "./(global)/sessions/revoke/revoke_session.route";
 const router = Router();
 
 router.use(

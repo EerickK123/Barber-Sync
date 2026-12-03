@@ -1,5 +1,5 @@
 import { Router } from "express";
-import createClientRoutes from "./create_client/create_client.route";
+import createClientRoutes from "./profiles/create/create_client.route";
 
 const router = Router();
 

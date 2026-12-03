@@ -1,11 +1,11 @@
 import { Router } from "express";
-import LinkEmployeeToBarbershopRoute from "./link_employee_to_barbershop/link_to_barbershop.route";
-import getBarbershopServicesRoute from "./get_barbershop_services/get_barbershop_services.route";
-import syncEmployeeServicesRoute from "./sync_employee_services/sync_employee_services.route";
-import getOnboardingStatusRoute from "./onboarding_status/onboarding_status.route";
-import getEmployeeScheduleRoute from "./get_employee_schedule/get_employee_schedule.route";
-import cancelReservationRoute from "./cancel_reservation/cancel_reservation.route";
-import unlinkFromBarbershopRoute from "./unlink_from_barbershop/unlink_from_barbershop.route";
+import LinkEmployeeToBarbershopRoute from "./barbershops/link/link_to_barbershop.route";
+import getBarbershopServicesRoute from "./services/list_by_barbershop/get_barbershop_services.route";
+import syncEmployeeServicesRoute from "./services/sync/sync_employee_services.route";
+import getOnboardingStatusRoute from "./profiles/onboarding_status.route";
+import getEmployeeScheduleRoute from "./schedule/get_employee_schedule.route";
+import cancelReservationRoute from "./reservations/cancel_reservation.route";
+import unlinkFromBarbershopRoute from "./barbershops/unlink/unlink_from_barbershop.route";
 const router = Router();
 
 

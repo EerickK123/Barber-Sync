@@ -1,5 +1,5 @@
 import { Router } from "express";
-import createEmployeeRoute from "./create_employee/create_employee.route";
+import createEmployeeRoute from "./profiles/create/create_employee.route";
 
 const router = Router();
 

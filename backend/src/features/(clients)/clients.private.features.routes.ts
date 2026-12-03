@@ -1,12 +1,12 @@
 import { Router } from "express";
-import getBarbershopsRoute from "./get_barbershops_by_client/get_barbershops.route";
-import joinBarbershopRoute from "./join_barbershop/join_barbershop.route";
-import getBarbershopProfileroute from "./barbershop_profile/barbershop_profile.route";
-import createReservationroute from "./create_reservation/create_reservation.route";
-import getClientProfile from "./client_profile/client_profile.route";
-import getClientReservations from "./get_client_reservations/get_reservations.route";
-import updateClientProfileRoute from "./update_client_profile/update_client_profile.route";
-import updateReservationRoute from "./update_reservations/update_reservation.route";
+import getBarbershopsRoute from "./barbershops/list/get_barbershops.route";
+import joinBarbershopRoute from "./barbershops/join/join_barbershop.route";
+import getBarbershopProfileroute from "./barbershops/profile/barbershop_profile.route";
+import createReservationroute from "./reservations/create/create_reservation.route";
+import getClientProfile from "./profiles/get/client_profile.route";
+import getClientReservations from "./reservations/list/get_reservations.route";
+import updateClientProfileRoute from "./profiles/update/update_client_profile.route";
+import updateReservationRoute from "./reservations/update/update_reservation.route";
 const router = Router();
 
 router.use("/getBarbershopProfile", getBarbershopProfileroute); // funciona
